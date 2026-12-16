@@ -27,9 +27,9 @@ button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offse
   #cap h1{font-size:19px;margin-bottom:2px}#cap div{font-size:12.5px;line-height:1.35}
   #cap small{display:block;font-size:10.5px;line-height:1.3;margin-top:2px}
 }
-#load{position:fixed;inset:0;display:grid;place-items:center;color:#8aa}
-#tip{position:fixed;pointer-events:none;background:rgba(6,12,24,.92);border:1px solid #2b4a72;border-radius:8px;padding:6px 10px;font-size:14px;line-height:1.35;color:#d6e2f0;white-space:nowrap;transform:translate(14px,-50%);z-index:5}
-#tip b{color:#fff;font-size:15px}#tip span{color:#8fa6c0}
+#load{position:fixed;inset:0;display:grid;place-items:center;color:#8aa;pointer-events:none}
+#tip,.tlab{position:fixed;pointer-events:none;background:rgba(6,12,24,.92);border:1px solid #2b4a72;border-radius:8px;padding:6px 10px;font-size:14px;line-height:1.35;color:#d6e2f0;white-space:nowrap;transform:translate(14px,-50%);z-index:5}
+#tip b,.tlab b{color:#fff;font-size:15px}#tip span,.tlab span{color:#8fa6c0}
 body.explore #c{cursor:crosshair}
 </style></head><body>
 <canvas id="c"></canvas><div id="load">loading…</div><div id="tip" hidden></div>
@@ -247,53 +247,112 @@ if (CFG.layers) {
 }
 const sync = () => { document.body.classList.toggle('explore', $('oExp').checked && $('oStars').checked); sky.visible = $('oStars').checked; cons.visible = $('oCons').checked; pinG.visible = $('oPin').checked; grid.visible = $('oGrid').checked;
   $('oCons').disabled = $('oExp').disabled = !$('oStars').checked; if (!$('oExp').checked || !$('oStars').checked) hideTip(); };
-// ---- explore stars: hover (or tap) near a star for its name
+// ---- explore stars. Mouse: hover a star for its name (one tooltip).
+// Touch: tap a star to label it for ~2 s, then it fades; tap others to show several at once.
 const tip = $('tip');
 const ring = new THREE.Mesh(new THREE.RingGeometry(.022, .028, 40), new THREE.MeshBasicMaterial({ color: 0xffd36b, side: THREE.DoubleSide, transparent: true, depthWrite: false }));
 ring.visible = false; ring.renderOrder = 6; sc.add(ring);
 function hideTip() { tip.hidden = true; ring.visible = false; }
-let px = -1, py = -1, pending = false, dragging = false;
+let px = -1, py = -1, pending = false, dragging = false, tapStart = null;
 const cv = r.domElement;
-cv.addEventListener('pointerdown', e => { dragging = false; if (e.pointerType !== 'mouse') { px = e.clientX; py = e.clientY; pending = true; } });
-cv.addEventListener('pointermove', e => { if (e.buttons) { dragging = true; hideTip(); return; } px = e.clientX; py = e.clientY; pending = true; });
-cv.addEventListener('pointerup', () => { dragging = false; });
-cv.addEventListener('pointerleave', hideTip);
 const pv = new THREE.Vector3(), sv = new THREE.Vector3();
-function pickStar() {
-  pending = false;
-  if (!$('oExp').checked || !sky.visible || dragging || !starPos) return hideTip();
-  const W = innerWidth, H = innerHeight, C = cam.position, cc = C.lengthSq() - 1;
+const exploring = () => $('oExp').checked && sky.visible && starPos;
+
+function behindEarth(p) {          // does the segment camera -> p meet the unit sphere?
+  const C = cam.position, dx = p.x - C.x, dy = p.y - C.y, dz = p.z - C.z;
+  const a = dx * dx + dy * dy + dz * dz, b = 2 * (C.x * dx + C.y * dy + C.z * dz), disc = b * b - 4 * a * (C.lengthSq() - 1);
+  if (disc <= 0) return false;
+  const t = (-b - Math.sqrt(disc)) / (2 * a); return t > 0 && t < 1;
+}
+function starPoint(i, out) { return out.set(starPos[3 * i], starPos[3 * i + 1], starPos[3 * i + 2]); }
+function toScreen(p) {             // -> [x, y] in CSS px, or null if behind the camera
+  sv.copy(p).project(cam); if (sv.z > 1) return null;
+  return [(sv.x + 1) / 2 * innerWidth, (1 - sv.y) / 2 * innerHeight];
+}
+function findStar(x, y, radius) {  // index of the best visible star near (x, y), or -1
   let best = -1, bestScore = 1e9;
   for (let i = 0, n = SKY.stars.length; i < n; i++) {
-    pv.set(starPos[3 * i], starPos[3 * i + 1], starPos[3 * i + 2]);
-    sv.copy(pv).project(cam);
-    if (sv.z > 1) continue;
-    const d = Math.hypot((sv.x + 1) / 2 * W - px, (1 - sv.y) / 2 * H - py);
-    if (d > 16) continue;
-    // hidden behind the Earth? (segment camera -> star meets the unit sphere)
-    const dx = pv.x - C.x, dy = pv.y - C.y, dz = pv.z - C.z, a = dx * dx + dy * dy + dz * dz, b = 2 * (C.x * dx + C.y * dy + C.z * dz);
-    const disc = b * b - 4 * a * cc;
-    if (disc > 0) { const t = (-b - Math.sqrt(disc)) / (2 * a); if (t > 0 && t < 1) continue; }
-    const far = pv.dot(C) < 0 ? 6 : 0;                     // far side of the shell: only if nothing nearer
-    const score = d - (6 - SKY.stars[i][2]) * 1.6 + far;  // brighter stars win ties
+    const q = toScreen(starPoint(i, pv)); if (!q) continue;
+    const d = Math.hypot(q[0] - x, q[1] - y); if (d > radius || behindEarth(pv)) continue;
+    const far = pv.dot(cam.position) < 0 ? 6 : 0;               // far side of the shell: only if nothing nearer
+    const score = d - (6 - SKY.stars[i][2]) * 1.6 + far;        // brighter stars win ties
     if (score < bestScore) { bestScore = score; best = i; }
   }
-  if (best < 0) return hideTip();
-  const [ra, dec, mag, bv, name, des] = SKY.stars[best];
-  tip.textContent = '';
-  const b = document.createElement('b'); b.textContent = name || des || 'star'; tip.append(b);
-  if (name && des) { tip.append(document.createElement('br')); tip.append(des); }
-  tip.append(document.createElement('br'));
-  const m = document.createElement('span'); m.textContent = `magnitude ${mag.toFixed(2).replace('-', '−')}`; tip.append(m);
-  const flip = px > innerWidth - 260;
-  tip.style.left = px + 'px'; tip.style.top = py + 'px';
-  tip.style.transform = flip ? 'translate(calc(-100% - 14px),-50%)' : 'translate(14px,-50%)';
-  tip.hidden = false;
-  pv.set(starPos[3 * best], starPos[3 * best + 1], starPos[3 * best + 2]);
-  ring.position.copy(pv); ring.lookAt(cam.position); ring.visible = true;
+  return best;
+}
+function fillLabel(el, i) {
+  const [ra, dec, mag, bv, name, des] = SKY.stars[i];
+  el.textContent = '';
+  const b = document.createElement('b'); b.textContent = name || des || 'star'; el.append(b);
+  if (name && des) { el.append(document.createElement('br')); el.append(des); }
+  el.append(document.createElement('br'));
+  const m = document.createElement('span'); m.textContent = `magnitude ${mag.toFixed(2).replace('-', '−')}`; el.append(m);
+}
+function placeLabel(el, x, y) {
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  el.style.transform = x > innerWidth - 230 ? 'translate(calc(-100% - 14px),-50%)' : 'translate(14px,-50%)';
 }
 
-$('oStars').checked = CFG.starsOn; ['oStars', 'oCons', 'oExp', 'oPin', 'oGrid'].forEach(id => $(id).onchange = sync); sync();
+// mouse: hover tooltip (unchanged behaviour)
+function pickStar() {
+  pending = false;
+  if (!exploring() || dragging) return hideTip();
+  const best = findStar(px, py, 16);
+  if (best < 0) return hideTip();
+  fillLabel(tip, best); placeLabel(tip, px, py); tip.hidden = false;
+  ring.position.copy(starPoint(best, pv)); ring.lookAt(cam.position); ring.visible = true;
+}
+
+// touch: timed labels that stay on their stars, several at once
+const TAP_HOLD = 2000, TAP_FADE = 600, tapLabels = [];   // ms the label stays, then fades
+function tapStar(x, y) {
+  if (!exploring()) return;
+  const i = findStar(x, y, 26);                                   // fingers are less precise than a mouse
+  if (i < 0) return;
+  let L = tapLabels.find(l => l.i === i);
+  if (!L) {
+    const el = document.createElement('div'); el.className = 'tlab'; fillLabel(el, i); document.body.append(el);
+    const rg = new THREE.Mesh(ring.geometry, ring.material.clone()); rg.renderOrder = 6; sc.add(rg);
+    L = { i, el, rg }; tapLabels.push(L);
+  }
+  L.t = performance.now();                                        // re-tap restarts the 2 s
+}
+function updateTapLabels() {
+  const now = performance.now();
+  for (let k = tapLabels.length - 1; k >= 0; k--) {
+    const L = tapLabels[k], age = now - L.t;
+    if (age > TAP_HOLD + TAP_FADE || !exploring()) {
+      L.el.remove(); sc.remove(L.rg); L.rg.material.dispose(); tapLabels.splice(k, 1); continue;
+    }
+    const a = age < TAP_HOLD ? 1 : 1 - (age - TAP_HOLD) / TAP_FADE;
+    starPoint(L.i, pv); L.rg.position.copy(pv); L.rg.lookAt(cam.position); L.rg.material.opacity = a;
+    const q = toScreen(pv), hidden = !q || behindEarth(pv);
+    L.el.style.opacity = hidden ? 0 : a;
+    if (q) placeLabel(L.el, q[0], q[1]);
+  }
+}
+
+cv.addEventListener('pointerdown', e => {
+  dragging = false;
+  if (e.pointerType !== 'mouse') tapStart = { x: e.clientX, y: e.clientY, t: performance.now() };
+});
+cv.addEventListener('pointermove', e => {
+  if (e.pointerType !== 'mouse') return;                          // touch never drives the hover tooltip
+  if (e.buttons) { dragging = true; hideTip(); return; }
+  px = e.clientX; py = e.clientY; pending = true;
+});
+cv.addEventListener('pointerup', e => {
+  dragging = false;
+  if (e.pointerType !== 'mouse' && tapStart) {                    // a quick tap, not a drag to rotate
+    if (Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) < 10 && performance.now() - tapStart.t < 500) tapStar(e.clientX, e.clientY);
+    tapStart = null;
+  }
+});
+cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hideTip(); });
+
+$('oStars').checked = CFG.starsOn;
+$('oExp').checked = matchMedia('(max-width:600px)').matches;   // phones: Explore stars on by default (tap a star)
+['oStars', 'oCons', 'oExp', 'oPin', 'oGrid'].forEach(id => $(id).onchange = sync); sync();
 // ---- Layers button: collapse/expand the options panel (collapsed by default on phones; choice remembered)
 {
   const lay = $('lay'), opts = $('opts'), KEY = 'globe.layersOpen';
@@ -315,6 +374,7 @@ const tmp = new THREE.Vector3();
   const cd = cam.position.clone().normalize();
   for (const s of labels) { tmp.copy(s.position).normalize(); s.material.opacity = Math.max(.12, Math.min(1, (tmp.dot(cd) + .15) / .5)); }
   if (pending || (ring.visible && ctl.autoRotate)) pickStar();
+  if (tapLabels.length) updateTapLabels();
   if (ring.visible) ring.lookAt(cam.position);
   r.render(sc, cam); requestAnimationFrame(f);
 })();

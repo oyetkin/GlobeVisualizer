@@ -60,7 +60,7 @@ or `-p LAT,LON,LABEL`.
 | Spin, Go to *city* | Auto-rotate; return to the city |
 | Layers | Show or hide the options panel (starts hidden on phones; the page remembers your choice) |
 | Star map, Constellations | Translucent celestial sphere for that moment; the stars above a place are those at its zenith |
-| Explore stars | Hover or tap a star for its name, designation and magnitude (5,044 stars) |
+| Explore stars | Mouse: hover a star for its name, designation and magnitude (5,044 stars). Touch: tap stars to label them; each label stays about 2 s, then fades, and several can show at once. On by default on phones |
 | City pin | Pin with a dashed line up to the zenith |
 | Clouds, 3D cloud tops, Cloud shadows | Separate cloud layer, its relief and its shadows |
 | Height × | Cloud-height exaggeration, ×1 to ×60 |
