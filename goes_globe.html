@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GOES Globe</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;color:#ddd;font:13px/1.4 system-ui,sans-serif;overflow:hidden}
+  #c{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #panel{position:fixed;top:10px;left:10px;width:300px;max-height:calc(100% - 20px);overflow:auto;
+    background:rgba(15,18,24,.85);border:1px solid #333;border-radius:8px;padding:10px 12px;backdrop-filter:blur(4px)}
+  #panel h1{font-size:14px;margin:0 0 6px}
+  #panel fieldset{border:1px solid #333;border-radius:6px;margin:8px 0;padding:6px 8px}
+  #panel legend{color:#9ab;padding:0 4px}
+  label{display:block;margin:3px 0}
+  input[type=datetime-local],input[type=number],select{background:#111;color:#eee;border:1px solid #444;border-radius:4px;padding:2px 4px}
+  input[type=number]{width:80px}
+  button{background:#2a4a6a;color:#fff;border:0;border-radius:4px;padding:5px 10px;margin:3px 3px 0 0;cursor:pointer}
+  button:hover{background:#3a6a9a}
+  #status{white-space:pre-wrap;font:11px/1.35 ui-monospace,monospace;color:#9c9;margin-top:6px}
+  #drop{border:1px dashed #557;border-radius:6px;padding:8px;text-align:center;color:#99a;margin-top:4px}
+  #drop.over{background:#223;color:#fff}
+  small{color:#889}
+  #toggle{position:fixed;top:10px;right:10px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<button id="toggle">☰ panel</button>
+<div id="panel">
+  <h1>GOES-18 / GOES-19 globe</h1>
+  <small>Drag to spin · wheel to zoom · double-click to toggle auto-rotate</small>
+
+  <fieldset>
+    <legend>Time</legend>
+    <label>UTC <input type="datetime-local" id="t" step="600" value="2026-12-18T03:00"></label>
+    <div id="local"></div>
+    <label>Texture width <select id="res"><option>2048</option><option selected>4096</option><option>8192</option></select></label>
+  </fieldset>
+
+  <fieldset>
+    <legend>NASA GIBS layers (auto-fetch)</legend>
+    <label><input type="checkbox" id="L_base" checked> Base map (gap fill)</label>
+    <label><input type="checkbox" id="L_west" checked> GOES-West (GOES-18) GeoColor</label>
+    <label><input type="checkbox" id="L_east" checked> GOES-East (GOES-19) GeoColor</label>
+    <label><input type="checkbox" id="L_hima"> Himawari-9 (fills Asia/W. Pacific)</label>
+    <button id="fetch">Load from GIBS</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Or drop your own images</legend>
+    <label>Image type
+      <select id="dtype">
+        <option value="geos">Full-disk (raw satellite view)</option>
+        <option value="eq">Equirectangular (lon −180…180)</option>
+      </select></label>
+    <label>Satellite
+      <select id="dsat">
+        <option value="-75.2">GOES-19 / East (75.2°W)</option>
+        <option value="-137.0">GOES-18 / West (137.0°W)</option>
+        <option value="140.7">Himawari-9 (140.7°E)</option>
+        <option value="base">Base map (replaces gap fill)</option>
+      </select></label>
+    <label>Disk half-angle (rad) <input type="number" id="dhalf" step="0.0001" value="0.151872"></label>
+    <div id="drop">drop a .jpg/.png here or <input type="file" id="file" accept="image/*"></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>View</legend>
+    <label><input type="checkbox" id="rot" checked> Auto-rotate</label>
+    <label><input type="checkbox" id="atm" checked> Atmosphere glow</label>
+    <label><input type="checkbox" id="grid"> Lat/lon grid</label>
+    <button id="dallas">Face Dallas</button>
+    <button id="save">Save composite PNG</button>
+  </fieldset>
+  <div id="status">ready</div>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const $ = id => document.getElementById(id);
+const log = s => { $('status').textContent = s + '\n' + $('status').textContent.split('\n').slice(0,14).join('\n'); };
+
+// ---------- GIBS config (edit layer names here if NASA renames them) ----------
+const GIBS = 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi';
+const LAYERS = {
+  base: { names: ['BlueMarble_NextGeneration', 'BlueMarble_ShadedRelief_Bathymetry'], timed: false, slot: 'base' },
+  west: { names: ['GOES-West_ABI_GeoColor', 'GOES-West_ABI_Band13_Clean_Infrared'], timed: true, slot: 0, lon0: -137.0 },
+  east: { names: ['GOES-East_ABI_GeoColor', 'GOES-East_ABI_Band13_Clean_Infrared'], timed: true, slot: 1, lon0: -75.2 },
+  hima: { names: ['Himawari_AHI_Band3_Red_Visible_1km', 'Himawari_AHI_Band13_Clean_Infrared'], timed: true, slot: 2, lon0: 140.7 },
+};
+
+// ---------- renderer / scene ----------
+const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
+camera.position.set(0, 0.6, 3.6);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.minDistance = 1.3; controls.maxDistance = 10;
+controls.autoRotate = true; controls.autoRotateSpeed = 0.6; controls.enablePan = false;
+
+const blank = new THREE.DataTexture(new Uint8Array([0,0,0,0]), 1, 1); blank.needsUpdate = true;
+const NSLOT = 4;
+const uniforms = {
+  uBase: { value: blank }, uHasBase: { value: 0 },
+  uTex: { value: Array(NSLOT).fill(blank) },
+  uMode: { value: new Int32Array(NSLOT) },          // 0 off, 1 equirect, 2 full-disk geos
+  uLon0: { value: new Float32Array(NSLOT) },        // radians
+  uHalf: { value: new Float32Array(NSLOT).fill(0.151872) },
+  uGrid: { value: 0 },
+  uFlat: { value: 0 },
+};
+
+const vert = /* glsl */`
+  varying vec2 vUv;
+  uniform int uFlat;
+  void main(){
+    vUv = uv;
+    gl_Position = uFlat == 1 ? vec4(position.xy, 0.0, 1.0)
+                             : projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+
+const frag = /* glsl */`
+  precision highp float;
+  varying vec2 vUv;
+  uniform sampler2D uBase; uniform int uHasBase;
+  uniform sampler2D uTex[${NSLOT}];
+  uniform int uMode[${NSLOT}];
+  uniform float uLon0[${NSLOT}];
+  uniform float uHalf[${NSLOT}];
+  uniform int uGrid;
+  const float PI = 3.141592653589793;
+  // GRS80 + GOES-R fixed grid constants (GOES-R PUG vol.3)
+  const float REQ = 6378137.0, RPOL = 6356752.31414, H = 42164160.0;
+  const float E2 = 0.0066943800699785;
+
+  // returns (u, v, cosZenith) ; cosZenith<0 => not visible
+  vec3 geos(float lat, float lon, float lon0, float hA){
+    float c = atan((RPOL*RPOL)/(REQ*REQ) * tan(lat));
+    float rc = RPOL / sqrt(1.0 - E2*cos(c)*cos(c));
+    float dl = lon - lon0;
+    float sx = H - rc*cos(c)*cos(dl);
+    float sy = -rc*cos(c)*sin(dl);
+    float sz = rc*sin(c);
+    if (H*(H - sx) < sy*sy + (REQ*REQ)/(RPOL*RPOL)*sz*sz) return vec3(0.0, 0.0, -1.0);
+    float x = asin(-sy / sqrt(sx*sx + sy*sy + sz*sz));
+    float y = atan(sz / sx);
+    // local zenith cosine (spherical approx) for blending weight
+    vec3 p = vec3(cos(lat)*cos(dl), cos(lat)*sin(dl), sin(lat));
+    vec3 s = vec3(H/REQ, 0.0, 0.0);
+    float cz = dot(p, normalize(s - p));
+    return vec3((x + hA) / (2.0*hA), (y + hA) / (2.0*hA), cz);
+  }
+  float cosZ(float lat, float lon, float lon0){
+    float dl = lon - lon0;
+    vec3 p = vec3(cos(lat)*cos(dl), cos(lat)*sin(dl), sin(lat));
+    vec3 s = vec3(H/REQ, 0.0, 0.0);
+    return dot(p, normalize(s - p));
+  }
+
+  void main(){
+    float lon = (vUv.x - 0.5) * 2.0 * PI;
+    float lat = (vUv.y - 0.5) * PI;
+    vec3 base = uHasBase == 1 ? texture2D(uBase, vUv).rgb : vec3(0.02, 0.04, 0.09);
+
+    vec3 acc = vec3(0.0); float wsum = 0.0; float cover = 0.0;
+    ${Array.from({length: NSLOT}, (_, i) => `
+    if (uMode[${i}] != 0) {
+      vec4 col = vec4(0.0); float cz = -1.0;
+      if (uMode[${i}] == 1) {
+        col = texture2D(uTex[${i}], vUv);
+        cz = cosZ(lat, lon, uLon0[${i}]);
+      } else {
+        vec3 g = geos(lat, lon, uLon0[${i}], uHalf[${i}]);
+        cz = g.z;
+        if (cz > 0.0 && g.x > 0.0 && g.x < 1.0 && g.y > 0.0 && g.y < 1.0) {
+          col = vec4(texture2D(uTex[${i}], vec2(g.x, g.y)).rgb, 1.0);
+        }
+      }
+      // trust region: fade out below ~10 deg satellite elevation (cz ~ 0.17)
+      float w = col.a * smoothstep(0.08, 0.35, cz);
+      acc += col.rgb * w * cz; wsum += w * cz;
+      cover = max(cover, w);
+    }`).join('')}
+    vec3 sat = wsum > 0.0 ? acc / wsum : base;
+    vec3 rgb = mix(base, sat, cover);
+
+    if (uGrid == 1) {
+      vec2 d = vec2(lon, lat) * 180.0 / PI / 15.0;
+      vec2 f = abs(fract(d - 0.5) - 0.5) / fwidth(d);
+      rgb = mix(rgb, vec3(1.0, 0.85, 0.3), 0.35 * (1.0 - clamp(min(f.x, f.y), 0.0, 1.0)));
+    }
+    gl_FragColor = vec4(rgb, 1.0);
+  }`;
+
+const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: vert, fragmentShader: frag, extensions: { derivatives: true } });
+const globe = new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), mat);
+scene.add(globe);
+
+// atmosphere rim
+const atm = new THREE.Mesh(new THREE.SphereGeometry(1.025, 128, 64), new THREE.ShaderMaterial({
+  side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+  vertexShader: `varying vec3 n; varying vec3 v; void main(){ n = normalize(normalMatrix*normal);
+    vec4 mv = modelViewMatrix*vec4(position,1.0); v = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
+  fragmentShader: `varying vec3 n; varying vec3 v; void main(){ float k = pow(1.0 - abs(dot(n, v)), 3.0);
+    gl_FragColor = vec4(0.35, 0.6, 1.0, 1.0) * k * 1.4; }`
+}));
+scene.add(atm);
+
+// stars
+{
+  const g = new THREE.BufferGeometry(), N = 3000, p = new Float32Array(N*3);
+  for (let i = 0; i < N; i++) { const v = new THREE.Vector3().randomDirection().multiplyScalar(40 + Math.random()*20); p.set([v.x, v.y, v.z], i*3); }
+  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ size: 0.08, color: 0x8899aa })));
+}
+
+function resize(){ const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w/h; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+(function loop(){ controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+
+// ---------- textures ----------
+const loader = new THREE.TextureLoader(); loader.setCrossOrigin('anonymous');
+function prep(tex, flipY = true){
+  tex.colorSpace = THREE.NoColorSpace; tex.flipY = flipY;
+  tex.minFilter = THREE.LinearMipmapLinearFilter; tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); tex.wrapS = THREE.RepeatWrapping;
+  tex.needsUpdate = true; return tex;
+}
+function setSlot(slot, tex, mode, lon0deg, half){
+  if (slot === 'base') { uniforms.uBase.value = prep(tex); uniforms.uHasBase.value = 1; return; }
+  uniforms.uTex.value[slot] = prep(tex);
+  uniforms.uMode.value[slot] = mode;
+  uniforms.uLon0.value[slot] = lon0deg * Math.PI / 180;
+  uniforms.uHalf.value[slot] = half ?? 0.151872;
+}
+function clearSlot(slot){ if (slot === 'base') { uniforms.uHasBase.value = 0; } else { uniforms.uMode.value[slot] = 0; } }
+
+// ---------- time display ----------
+function utcISO(){ const v = $('t').value; return v ? v + ':00Z' : null; }
+function showLocal(){
+  const iso = utcISO(); if (!iso) return;
+  const d = new Date(iso);
+  const f = tz => d.toLocaleString('en-US', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' });
+  $('local').innerHTML = `<small>Dallas: ${f('America/Chicago')}<br>İzmir: ${f('Europe/Istanbul')}</small>`;
+}
+$('t').addEventListener('input', showLocal); showLocal();
+
+// ---------- GIBS fetch ----------
+function wmsURL(layer, timed){
+  const W = +$('res').value, Hh = W/2;
+  const q = new URLSearchParams({ SERVICE:'WMS', REQUEST:'GetMap', VERSION:'1.1.1', LAYERS: layer, STYLES:'',
+    SRS:'EPSG:4326', BBOX:'-180,-90,180,90', WIDTH: W, HEIGHT: Hh, FORMAT:'image/png', TRANSPARENT:'TRUE' });
+  if (timed) q.set('TIME', utcISO());
+  return GIBS + '?' + q.toString();
+}
+function loadTex(url){ return new Promise((res, rej) => loader.load(url, res, undefined, rej)); }
+
+// a GIBS PNG for a time with no data comes back fully transparent; detect that
+function isEmpty(tex){
+  const img = tex.image, c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0, 256, 128);
+  const d = g.getImageData(0, 0, 256, 128).data;
+  for (let i = 3; i < d.length; i += 4) if (d[i] > 10) return false;
+  return true;
+}
+
+async function fetchGIBS(){
+  for (const [key, L] of Object.entries(LAYERS)) {
+    if (!$('L_' + key).checked) { clearSlot(L.slot); continue; }
+    let ok = false;
+    for (const name of L.names) {
+      try {
+        log(`fetching ${name} …`);
+        const tex = await loadTex(wmsURL(name, L.timed));
+        if (isEmpty(tex)) { log(`  ${name}: empty for ${utcISO()} (not produced yet, or outside archive)`); continue; }
+        setSlot(L.slot, tex, 1, L.lon0 ?? 0);
+        log(`  ✓ ${name}`); ok = true; break;
+      } catch (e) { log(`  ✗ ${name}: request failed`); }
+    }
+    if (!ok) clearSlot(L.slot);
+  }
+  log('done');
+}
+$('fetch').onclick = fetchGIBS;
+
+// ---------- drag & drop ----------
+function handleFile(file){
+  const url = URL.createObjectURL(file);
+  loader.load(url, tex => {
+    const sat = $('dsat').value, type = $('dtype').value;
+    if (sat === 'base') { setSlot('base', tex); log(`✓ base ← ${file.name}`); return; }
+    const lon0 = parseFloat(sat);
+    const slot = lon0 === -137.0 ? 0 : lon0 === -75.2 ? 1 : lon0 === 140.7 ? 2 : 3;
+    setSlot(slot, tex, type === 'geos' ? 2 : 1, lon0, parseFloat($('dhalf').value));
+    log(`✓ ${file.name} → ${$('dsat').selectedOptions[0].text} (${type})`);
+  });
+}
+const drop = $('drop');
+['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', ev => [...ev.dataTransfer.files].forEach(handleFile));
+$('file').onchange = ev => [...ev.target.files].forEach(handleFile);
+
+// ---------- view controls ----------
+$('rot').onchange = e => controls.autoRotate = e.target.checked;
+renderer.domElement.addEventListener('dblclick', () => { $('rot').checked = !$('rot').checked; controls.autoRotate = $('rot').checked; });
+$('atm').onchange = e => atm.visible = e.target.checked;
+$('grid').onchange = e => uniforms.uGrid.value = e.target.checked ? 1 : 0;
+$('toggle').onclick = () => $('panel').style.display = $('panel').style.display === 'none' ? '' : 'none';
+$('dallas').onclick = () => {
+  // three.js sphere: u=0.5 (lon 0) faces +x ... compute direction for lat/lon
+  const lat = 32.78 * Math.PI/180, lon = -96.80 * Math.PI/180;
+  const v = new THREE.Vector3(Math.cos(lat)*Math.cos(lon), Math.sin(lat), -Math.cos(lat)*Math.sin(lon));
+  camera.position.copy(v.multiplyScalar(camera.position.length()));
+  $('rot').checked = false; controls.autoRotate = false;
+};
+
+// ---------- export composite as equirectangular PNG ----------
+$('save').onclick = () => {
+  const W = +$('res').value, Hh = W/2;
+  const rt = new THREE.WebGLRenderTarget(W, Hh);
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+  const sc = new THREE.Scene(); sc.add(quad);
+  uniforms.uFlat.value = 1;
+  renderer.setRenderTarget(rt); renderer.render(sc, camera); renderer.setRenderTarget(null);
+  uniforms.uFlat.value = 0;
+  const px = new Uint8Array(W*Hh*4); renderer.readRenderTargetPixels(rt, 0, 0, W, Hh, px);
+  const c = document.createElement('canvas'); c.width = W; c.height = Hh;
+  const g = c.getContext('2d'), id = g.createImageData(W, Hh);
+  for (let y = 0; y < Hh; y++) id.data.set(px.subarray((Hh-1-y)*W*4, (Hh-y)*W*4), y*W*4);
+  g.putImageData(id, 0, 0); rt.dispose();
+  c.toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+    a.download = `goes_composite_${(utcISO()||'').replace(/[:]/g,'')}.png`; a.click(); });
+};
+
+log('Click "Load from GIBS" (imagery appears ~40 min after scan time).');
+</script>
+</body>
+</html>

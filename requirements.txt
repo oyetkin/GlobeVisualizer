@@ -1,0 +1,10 @@
+numpy
+scipy
+xarray
+netCDF4
+pillow
+certifi
+h5py
+eccodes
+# optional: time zones for cities not in the built-in table
+# timezonefinder

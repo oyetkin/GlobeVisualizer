@@ -1,0 +1,532 @@
+#!/usr/bin/env bash
+# package_globe_v2.sh - ONE self-contained, shareable HTML5 globe, version 2:
+#   * translucent star map (celestial sphere) floating above the Earth, ON by default,
+#     toggled with checkboxes; stars are placed for the texture's date/time, so the stars
+#     directly above any place are the ones at its zenith at that moment
+#   * a pin on a chosen city, with a zenith line up to the star map
+# Everything is embedded: texture (base64 JPEG), three.js + OrbitControls (base64 ES modules),
+# star catalog (d3-celestial, mag <= 6, BSD licence). No network, no server needed to view.
+#
+# Usage:
+#   ./package_globe_v2.sh [options] [TEXTURE.jpg]
+#     TEXTURE.jpg          equirectangular texture (default: newest globe_*/texture_*.jpg here)
+#   -o, --out FILE        output html (default: earth_<stamp>_<city>.html)
+#   -c, --city NAME       city to pin (default: the city the build was made for, e.g. --seattle; else
+#                         Dallas). ~200 built-in cities (cities.py), others via OpenStreetMap
+#   -p, --pin LAT,LON[,LABEL]  pin exact coordinates instead (decimal degrees, N/E positive)
+#   -z, --tz ZONE         IANA time zone for the caption (e.g. Europe/Istanbul); built-in cities
+#                         know theirs, others use timezonefinder if installed
+#   -r, --star-radius X   star-map radius in Earth radii (default 1.6)
+#       --stars-off       start with the star map hidden (checkbox still available)
+#   -e, --exag N          3D cloud height exaggeration (default 20; slider in the page)
+#       --flat            ignore the separate cloud layers; use the single combined texture
+#       --cdn             load three.js from cdn.jsdelivr.net instead of embedding it (needs internet to view)
+#   -t, --title TEXT      caption title   (default from the YYYYMMDDTHHMMZ stamp in the name)
+#   -s, --sub TEXT        caption subtitle
+#   -w, --width N         downscale texture to N px wide before embedding (e.g. 4096 for email)
+#   -q, --quality N       JPEG quality when re-encoding (default 88)
+#   -b, --build ARGS..    run ./build_globe.py ARGS first, then package its texture (must be last)
+# Examples:
+#   ./package_globe_v2.sh --build --dallas "2023-12-17 21:00"
+#   ./package_globe_v2.sh --build --seattle "2026-12-14 10:00"     # any major city, its local time
+#   ./package_globe_v2.sh -c "Izmir" -w 4096 globe_20231218T0300Z/texture_20231218T0300Z.jpg
+#   ./package_globe_v2.sh -p "38.67,26.76,Foça"
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VENDOR="$HERE/vendor"; THREE_VER=0.160.0; CEL_VER=0.7.35
+TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0
+BUILD=(); DOBUILD=0
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o|--out) OUT="$2"; shift 2;;
+    -c|--city) CITY="$2"; shift 2;;
+    -p|--pin) PIN="$2"; shift 2;;
+    -z|--tz) TZ_NAME="$2"; shift 2;;
+    -r|--star-radius) STAR_R="$2"; shift 2;;
+    --stars-off) STARS_ON=0; shift;;
+    -e|--exag) EXAG="$2"; shift 2;;
+    --flat) FLAT=1; shift;;
+    --cdn) CDN=1; shift;;
+    -t|--title) TITLE="$2"; shift 2;;
+    -s|--sub) SUB="$2"; shift 2;;
+    -w|--width) WIDTH="$2"; shift 2;;
+    -q|--quality) QUALITY="$2"; shift 2;;
+    -b|--build) shift; DOBUILD=1; BUILD=("$@"); break;;
+    -h|--help) sed -n '2,37p' "$0"; exit 0;;
+    *) TEX="$1"; shift;;
+  esac
+done
+
+GLOBE_RESULT_FILE=""
+if [[ $DOBUILD -eq 1 ]]; then
+  # the build reports exactly which texture it made (and for which city), so parallel builds in the
+  # same folder never pick up each other's output
+  GLOBE_RESULT_FILE=$(mktemp "${TMPDIR:-/tmp}/globe_result.XXXXXX")
+  trap 'rm -f "$GLOBE_RESULT_FILE"' EXIT
+  echo ">> python3 build_globe.py ${BUILD[*]-}"
+  GLOBE_RESULT="$GLOBE_RESULT_FILE" python3 "$HERE/build_globe.py" ${BUILD[@]+"${BUILD[@]}"}
+  TEX=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["texture"])' "$GLOBE_RESULT_FILE")
+fi
+
+if [[ -z "$TEX" ]]; then
+  TEX=$(ls -t globe_*/texture_*.jpg 2>/dev/null | head -1 || true)
+  [[ -n "$TEX" ]] || { echo "no texture given and none found in ./globe_*/ - run with --build or pass a file" >&2; exit 1; }
+fi
+[[ -f "$TEX" ]] || { echo "texture not found: $TEX" >&2; exit 1; }
+
+# vendored assets; fetched from the npm CDN only if missing
+mkdir -p "$VENDOR"
+fetch() { [[ -s "$VENDOR/$1" ]] || { echo ">> fetching $2"; curl -fsSL -o "$VENDOR/$1" "$2"; }; }
+fetch three.module.min.js "https://cdn.jsdelivr.net/npm/three@$THREE_VER/build/three.module.min.js"
+fetch OrbitControls.js    "https://cdn.jsdelivr.net/npm/three@$THREE_VER/examples/jsm/controls/OrbitControls.js"
+if ! grep -q '"v":2' "$VENDOR/sky.json" 2>/dev/null; then
+  TMP=$(mktemp -d)
+  for f in stars.6.json constellations.lines.json constellations.json starnames.json; do
+    echo ">> fetching d3-celestial $f"
+    curl -fsSL -o "$TMP/$f" "https://cdn.jsdelivr.net/npm/d3-celestial@$CEL_VER/data/$f"
+  done
+  CEL_DIR="$TMP" SKY_OUT="$VENDOR/sky.json" python3 - <<'PY'
+import json, os
+d = os.environ["CEL_DIR"]; L = lambda f: json.load(open(os.path.join(d, f), encoding="utf-8"))
+stars, lines, cons, names = L("stars.6.json"), L("constellations.lines.json"), L("constellations.json"), L("starnames.json")
+gen = {f["id"]: f["properties"].get("gen", f["properties"]["name"]) for f in cons["features"]}
+r = lambda x, n=3: round(float(x), n)
+def desig(sid):
+    n = names.get(str(sid), {}); g = gen.get(n.get("c", ""), "")
+    if n.get("bayer"): return f"{n['bayer']} {g}".strip()
+    if n.get("flam"): return f"{n['flam']} {g}".strip()
+    if n.get("hd"): return n["hd"].replace("\u2009", " ")
+    return f"HIP {sid}"
+S = [[r(f["geometry"]["coordinates"][0]), r(f["geometry"]["coordinates"][1]), r(f["properties"]["mag"], 2),
+      r(f["properties"].get("bv") or 0.6, 2), names.get(str(f["id"]), {}).get("name", ""), desig(f["id"])] for f in stars["features"]]
+N = [[s[0], s[1], s[4]] for s in S if s[2] < 1.6 and s[4]]
+C = [[[[r(a), r(b)] for a, b in seg] for seg in f["geometry"]["coordinates"]] for f in lines["features"]]
+K = [[r(f["geometry"]["coordinates"][0]), r(f["geometry"]["coordinates"][1]), f["properties"]["name"], int(f["properties"]["rank"])]
+     for f in cons["features"]]
+json.dump({"v": 2, "src": "d3-celestial (c) Olaf Frohn, BSD-3", "stars": S, "names": N, "lines": C, "cons": K},
+          open(os.environ["SKY_OUT"] + f".tmp{os.getpid()}", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+os.replace(os.environ["SKY_OUT"] + f".tmp{os.getpid()}", os.environ["SKY_OUT"])
+print(f">> sky.json: {len(S)} stars ({sum(1 for s in S if s[4])} with proper names), {len(C)} constellation figures")
+PY
+  rm -rf "$TMP"
+fi
+
+STAMP=$(basename "$TEX" | grep -oE '[0-9]{8}T[0-9]{4}Z' || true)
+
+GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
+import base64, datetime as dt, html, io, json, os, re, sys, unicodedata, urllib.parse, urllib.request
+from pathlib import Path
+tex, out, vendor, stamp, title, sub, width, quality, city, pin, star_r, stars_on, tz_name, exag, flat, cdn = sys.argv[1:17]
+vendor = Path(vendor)
+
+# ---------------------------------------------------------------- pin location
+sys.path.insert(0, os.environ["GLOBE_KIT"])
+import cities
+norm = cities.norm
+build_city = None
+if os.environ.get("GLOBE_BUILD_RESULT") and os.path.getsize(os.environ["GLOBE_BUILD_RESULT"]) > 0:
+    build_city = json.load(open(os.environ["GLOBE_BUILD_RESULT"], encoding="utf-8")).get("city")   # city of THIS build
+elif stamp:
+    mp = Path(tex).parent / f"layers_{stamp}.json"
+    if mp.exists():
+        build_city = json.loads(mp.read_text()).get("city")
+if pin:
+    parts = [p.strip() for p in pin.split(",")]
+    lat, lon = float(parts[0]), float(parts[1]); label = ",".join(parts[2:]) or f"{lat:.2f}, {lon:.2f}"
+    city_tz = None
+elif not city and build_city:
+    label, lat, lon, city_tz = build_city["label"], build_city["lat"], build_city["lon"], build_city["tz"]
+else:
+    try:
+        c = cities.lookup(city or "Dallas")
+    except LookupError as e:
+        sys.exit(f"{e}; use --pin LAT,LON,LABEL")
+    label, lat, lon, city_tz = c["label"], c["lat"], c["lon"], c["tz"]
+    if c["source"] != "built-in":
+        print(f">> {city}: {c['source']}")
+print(f">> pin: {label} ({lat:.4f}, {lon:.4f})")
+
+# ---------------------------------------------------------------- textures
+def jpeg_bytes(path, grey=False):
+    raw = Path(path).read_bytes()
+    if width or raw[:3] != b"\xff\xd8\xff":
+        from PIL import Image
+        Image.MAX_IMAGE_PIXELS = None
+        im = Image.open(io.BytesIO(raw)).convert("L" if grey else "RGB")
+        if width and im.width > int(width):
+            w = int(width); im = im.resize((w, w // 2), Image.LANCZOS)
+        b = io.BytesIO(); im.save(b, "JPEG", quality=int(quality)); raw = b.getvalue()
+    return raw
+
+layers = None
+if stamp and flat != "1":
+    d = Path(tex).parent
+    cand = {"ground": d / f"ground_{stamp}.jpg", "alpha": d / f"cloudalpha_{stamp}.jpg",
+            "height": d / f"cloudheight_{stamp}.png", "meta": d / f"layers_{stamp}.json"}
+    if all(v.exists() for v in cand.values()):
+        layers = cand
+        lmeta = json.loads(cand["meta"].read_text())
+        print(f">> 3D cloud layers found ({', '.join(f'{k} {v}%' for k, v in lmeta.get('sources', {}).items())})")
+    else:
+        print(">> no separate cloud layers next to the texture (older build?) - using the combined texture")
+if layers:
+    raw = jpeg_bytes(layers["ground"])
+    alpha_raw = jpeg_bytes(layers["alpha"], grey=True)
+    height_raw = layers["height"].read_bytes()
+else:
+    raw = jpeg_bytes(tex)
+    alpha_raw = height_raw = None
+
+iso = None
+tz = tz_name or city_tz
+if not tz:
+    try:
+        from timezonefinder import TimezoneFinder
+        tz = TimezoneFinder().timezone_at(lat=lat, lng=lon)
+    except Exception:
+        tz = None
+if not tz:
+    print(">> no time zone known for this place - caption shows UTC only "
+          "(pass --tz Area/City, or: python3 -m pip install timezonefinder)")
+if stamp:
+    from zoneinfo import ZoneInfo
+    t = dt.datetime.strptime(stamp, "%Y%m%dT%H%MZ").replace(tzinfo=dt.timezone.utc)
+    iso = t.strftime("%Y-%m-%dT%H:%M:00Z")
+    utc = f"{t.day} {t:%b %Y, %H:%M} UTC"
+    if tz:
+        lt = t.astimezone(ZoneInfo(tz))
+        hr = lt.strftime("%I").lstrip("0")
+        title = title or f"{label} · {lt.day} {lt:%b %Y}, {hr}:{lt:%M %p %Z}"
+        sub = sub or (f"{utc} · 3D cloud tops from NOAA satellites + GFS · stars placed for this moment" if layers
+                      else f"{utc} · geostationary IR clouds · stars placed for this moment")
+    else:
+        title = title or f"{label} · {utc}"
+        sub = sub or "geostationary IR clouds · stars placed for this moment"
+    print(f">> caption: {title}  |  {sub}")
+title = title or label; sub = sub or ""
+if not out:
+    out = f"earth_{stamp or 'globe'}_{re.sub(r'[^A-Za-z0-9]+', '_', norm(label) or 'pin')}.html"
+
+cfg = {"iso": iso, "lat": lat, "lon": lon, "label": label, "starR": float(star_r), "starsOn": stars_on == "1",
+       "layers": bool(layers), "exag": float(exag),
+       "sun": lmeta["sun"] if layers else None, "zmax": lmeta.get("height_max_m", 20000) if layers else 20000}
+sky = (vendor / "sky.json").read_text(encoding="utf-8")
+js = lambda p: "data:text/javascript;base64," + base64.b64encode(p.read_bytes()).decode()
+safe = lambda s: s.replace("</", "<\\/")
+
+page = r"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>__TITLE__</title>
+<style>
+html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 system-ui,sans-serif;overflow:hidden}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#cap{position:fixed;left:16px;right:16px;bottom:14px;pointer-events:none;text-shadow:0 1px 4px #000}
+#cap h1{font:600 clamp(22px,4vw,34px)/1.05 system-ui,sans-serif;margin:0 0 4px;color:#fff}
+#cap small{color:#7f93a8}
+#ui{position:fixed;top:12px;right:12px;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+button{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:0 14px;min-height:44px;font:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offset:2px}
+#opts{background:rgba(8,16,30,.78);border:1px solid #1e3350;border-radius:10px;padding:6px 12px}
+#opts label{display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer}
+#opts input{width:18px;height:18px;accent-color:#4fb3e8}
+#opts hr{border:0;border-top:1px solid #1e3350;margin:4px 0}
+#opts .rng{flex-wrap:wrap;gap:4px 8px}#opts .rng input{width:150px;height:28px}#opts output{min-width:2.5em;color:#9cc3ff}
+#load{position:fixed;inset:0;display:grid;place-items:center;color:#8aa}
+#tip{position:fixed;pointer-events:none;background:rgba(6,12,24,.92);border:1px solid #2b4a72;border-radius:8px;padding:6px 10px;font-size:14px;line-height:1.35;color:#d6e2f0;white-space:nowrap;transform:translate(14px,-50%);z-index:5}
+#tip b{color:#fff;font-size:15px}#tip span{color:#8fa6c0}
+body.explore #c{cursor:crosshair}
+</style></head><body>
+<canvas id="c"></canvas><div id="load">loading…</div><div id="tip" hidden></div>
+<div id="cap"><h1>__TITLE__</h1><div>__SUB__</div><small><span id="exnote"></span>Star map seen from outside the celestial sphere, so constellations appear mirror-reversed. Star data: d3-celestial.</small></div>
+<div id="ui">
+  <div id="btns"><button id="spin">Spin</button><button id="go"></button></div>
+  <div id="opts">
+    <label><input type="checkbox" id="oStars"> Star map</label>
+    <label><input type="checkbox" id="oCons" checked> Constellations</label>
+    <label><input type="checkbox" id="oExp"> Explore stars</label>
+    <label><input type="checkbox" id="oPin" checked> City pin</label>
+    <label><input type="checkbox" id="oGrid"> Lat/lon grid</label>
+    <div id="cl" hidden><hr>
+      <label><input type="checkbox" id="oCld" checked> Clouds</label>
+      <label><input type="checkbox" id="o3d" checked> 3D cloud tops</label>
+      <label><input type="checkbox" id="oShd" checked> Cloud shadows</label>
+      <label class="rng" for="oExag">Height × <output id="exv"></output><input type="range" id="oExag" min="1" max="60" step="1"></label>
+    </div>
+  </div>
+</div>
+<script id="cfg" type="application/json">__CFG__</script>
+<script id="sky" type="application/json">__SKY__</script>
+<script type="importmap">{"imports":{"three":"__THREE__","orbit":"__ORBIT__"}}</script>
+<script type="module">
+import * as THREE from 'three'; import { OrbitControls } from 'orbit';
+const $ = id => document.getElementById(id);
+const CFG = JSON.parse($('cfg').textContent), SKY = JSON.parse($('sky').textContent);
+const D = Math.PI / 180;
+// Earth-fixed position for lat/lon (deg) at radius r; matches three.js SphereGeometry UVs
+const P = (lat, lon, r) => new THREE.Vector3(r * Math.cos(lat * D) * Math.cos(lon * D), r * Math.sin(lat * D), -r * Math.cos(lat * D) * Math.sin(lon * D));
+
+const r = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true }); r.setPixelRatio(Math.min(devicePixelRatio, 2));
+const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, .01, 200);
+const ctl = new OrbitControls(cam, r.domElement);
+ctl.enableDamping = true; ctl.enablePan = false; ctl.minDistance = 1.25; ctl.maxDistance = 14;
+ctl.autoRotate = false; ctl.autoRotateSpeed = .5;   // start still, centred on the city
+const R = CFG.starR;
+// distance at which the whole Earth fills ~66% of the shorter screen side
+function fitDistance() {
+  const v = cam.fov * D / 2, h = Math.atan(Math.tan(v) * cam.aspect);
+  return 1 / Math.sin(0.66 * Math.min(v, h));
+}
+function centreOnCity() { cam.position.copy(P(CFG.lat, CFG.lon, fitDistance())); ctl.update(); }
+
+// ---------------- Earth (+ separate 3D cloud layer when the build produced one)
+const TL = new THREE.TextureLoader();
+const tex = TL.load($('earth').src, () => $('load').remove());
+tex.anisotropy = r.capabilities.getMaxAnisotropy();
+let clouds = null, U = null;
+if (CFG.layers) {
+  // textures are used as stored (sRGB values in, sRGB values out), so no colour-space conversion
+  tex.colorSpace = THREE.NoColorSpace;
+  const aT = TL.load($('calpha').src); aT.anisotropy = r.capabilities.getMaxAnisotropy();
+  const hT = TL.load($('cheight').src); hT.generateMipmaps = false; hT.minFilter = THREE.LinearFilter;
+  for (const t of [tex, aT, hT]) t.wrapS = THREE.RepeatWrapping;
+  const sun = P(CFG.sun[0], CFG.sun[1], 1).normalize();
+  U = { uGround: { value: tex }, uAlpha: { value: aT }, uHeight: { value: hT }, uSun: { value: sun },
+        uExag: { value: CFG.exag }, uZmax: { value: CFG.zmax / 6371000 }, uShadow: { value: 1 }, uClouds: { value: 1 } };
+  const UV = 'vec2 toUv(vec3 p){return vec2(atan(-p.z,p.x)/6.2831853+.5, asin(clamp(p.y,-1.,1.))/3.1415927+.5);}';
+  sc.add(new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), new THREE.ShaderMaterial({ uniforms: U,
+    vertexShader: 'varying vec2 vUv;varying vec3 vP;void main(){vUv=uv;vP=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: `uniform sampler2D uGround,uAlpha,uHeight;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
+      varying vec2 vUv;varying vec3 vP;${UV}
+      void main(){
+        vec3 g=texture2D(uGround,vUv).rgb; float cs=dot(vP,uSun);
+        if(uShadow>.5&&uClouds>.5&&cs>.02){                 // shadow of the cloud that sits sunward of this point
+          vec3 sh=normalize(uSun-cs*vP); float tz=min(sqrt(1.-cs*cs)/cs,4.);
+          float h=textureLod(uHeight,vUv,0.).r*uZmax*max(uExag,1.);
+          float a=textureLod(uAlpha,toUv(normalize(vP+sh*h*tz)),1.).r;
+          g*=1.-.55*a*smoothstep(.02,.15,cs);
+        }
+        gl_FragColor=vec4(g,1.);
+      }` })));
+  clouds = new THREE.Mesh(new THREE.SphereGeometry(1, 1024, 512), new THREE.ShaderMaterial({ uniforms: U,
+    transparent: true, depthWrite: false,
+    vertexShader: `uniform sampler2D uHeight;uniform float uExag,uZmax;varying vec2 vUv;varying vec3 vN,vS;
+      float H(vec2 t){return textureLod(uHeight,t,0.).r*uZmax*uExag;}
+      void main(){vUv=uv;vN=normalize(position);float h=H(uv);
+        // smooth surface normal of the displaced shell from height differences east-west and north-south
+        vec2 px=1./vec2(textureSize(uHeight,0));float cl=max(sqrt(1.-vN.y*vN.y),.05);
+        float he=(H(uv+vec2(px.x,0.))-H(uv-vec2(px.x,0.)))/(2.*px.x*6.2831853*cl);
+        float hn=(H(uv+vec2(0.,px.y))-H(uv-vec2(0.,px.y)))/(2.*px.y*3.1415927);
+        vec3 e=normalize(vec3(vN.z,0.,-vN.x)+1e-6),nn=cross(vN,e);   // east, north
+        vS=normalize(vN-he*e-hn*nn);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(vN*(1.0015+h),1.);}`,
+    fragmentShader: `uniform sampler2D uAlpha,uHeight;uniform vec3 uSun;varying vec2 vUv;varying vec3 vN,vS;
+      void main(){
+        float a=texture2D(uAlpha,vUv).r; if(a<.01) discard;
+        float hn=clamp(texture2D(uHeight,vUv).r*20./12.,0.,1.);       // 0..1 over 0..12 km
+        float cs=dot(vN,uSun), day=smoothstep(-.12,.10,cs);
+        vec3 fn=normalize(vS);
+        float relief=clamp(1.+1.6*(dot(fn,uSun)-cs),.55,1.25);       // slopes facing the sun brighter
+        vec3 cd=vec3(.96,.97,1.)*(.82+.18*hn)*mix(1.,relief,smoothstep(.0,.2,cs));
+        vec3 cn=vec3(.50,.58,.70)*(.55+.45*hn)*mix(1.,.85+.3*(1.-dot(fn,vN)),.5);
+        gl_FragColor=vec4(mix(cn,cd,day),a);
+      }` }));
+  clouds.renderOrder = 1; sc.add(clouds);
+} else {
+  tex.colorSpace = THREE.SRGBColorSpace;
+  sc.add(new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), new THREE.MeshBasicMaterial({ map: tex })));
+}
+const gc = document.createElement('canvas'); gc.width = 2048; gc.height = 1024; { const g = gc.getContext('2d');
+  g.strokeStyle = 'rgba(255,210,90,.55)'; g.lineWidth = 1.5;
+  for (let x = 0; x <= 2048; x += 2048 / 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 1024); g.stroke(); }
+  for (let y = 0; y <= 1024; y += 1024 / 12) { g.beginPath(); g.moveTo(0, y); g.lineTo(2048, y); g.stroke(); } }
+const grid = new THREE.Mesh(new THREE.SphereGeometry(1.001, 128, 64), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(gc), transparent: true, depthWrite: false }));
+grid.visible = false; sc.add(grid);
+sc.add(new THREE.Mesh(new THREE.SphereGeometry(1.025, 96, 48), new THREE.ShaderMaterial({
+  side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+  vertexShader: 'varying vec3 n,v;void main(){n=normalize(normalMatrix*normal);vec4 m=modelViewMatrix*vec4(position,1.);v=normalize(-m.xyz);gl_Position=projectionMatrix*m;}',
+  fragmentShader: 'varying vec3 n,v;void main(){float k=pow(1.-abs(dot(n,v)),3.);gl_FragColor=vec4(.35,.6,1.,1.)*k*1.3;}' })));
+{ const gg = new THREE.BufferGeometry(), p = new Float32Array(6000);
+  for (let i = 0; i < 2000; i++) { const v = new THREE.Vector3().randomDirection().multiplyScalar(80 + Math.random() * 40); p.set([v.x, v.y, v.z], i * 3); }
+  gg.setAttribute('position', new THREE.BufferAttribute(p, 3)); sc.add(new THREE.Points(gg, new THREE.PointsMaterial({ size: .12, color: 0x56657a }))); }
+
+// ---------------- Star map (celestial sphere, Earth-fixed for the given instant)
+const when = CFG.iso ? new Date(CFG.iso) : new Date();
+const n = (when - Date.UTC(2000, 0, 1, 12)) / 864e5;
+const GMST = ((280.46061837 + 360.98564736629 * n) % 360 + 360) % 360;      // degrees
+const S = (ra, dec, rr = R) => P(dec, ra - GMST, rr);                       // RA/Dec -> Earth-fixed
+const sky = new THREE.Group(), cons = new THREE.Group(); sky.add(cons); sc.add(sky);
+let starPos = null;
+
+// faint translucent shell
+sky.add(new THREE.Mesh(new THREE.SphereGeometry(R, 96, 48), new THREE.MeshBasicMaterial({ color: 0x2a4f8a, transparent: true, opacity: .07, depthWrite: false })));
+// facing fade: near side of the shell bright, far side dim
+const FADE = 'vec3 nn=normalize(normalMatrix*position);float f=dot(nn,normalize(-mv.xyz));vA=mix(.30,1.,smoothstep(-.15,.35,f));';
+function bv2rgb(bv) {      // rough B-V -> colour
+  bv = Math.max(-.4, Math.min(2, bv));
+  const t = 4600 * (1 / (.92 * bv + 1.7) + 1 / (.92 * bv + .62));
+  const c = new THREE.Color(); const k = (t - 1000) / 9000;
+  c.setRGB(Math.min(1, 1.15 - .25 * k), Math.min(1, .78 + .18 * Math.min(1, k * 1.4)), Math.min(1, .45 + .75 * k)); return c;
+}
+{
+  const N = SKY.stars.length, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), siz = new Float32Array(N);
+  SKY.stars.forEach(([ra, dec, mag, bv], i) => {   // [ra, dec, mag, B-V, name, designation]
+    const v = S(ra, dec); pos.set([v.x, v.y, v.z], i * 3);
+    const c = bv2rgb(bv); col.set([c.r, c.g, c.b], i * 3);
+    siz[i] = Math.max(1.8, 11 * Math.pow(10, -0.4 * mag * 0.55));
+  });
+  starPos = pos;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('size', new THREE.BufferAttribute(siz, 1));
+  sky.add(new THREE.Points(g, new THREE.ShaderMaterial({
+    uniforms: { uPx: { value: r.getPixelRatio() } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute float size;attribute vec3 color;varying vec3 vC;varying float vA;uniform float uPx;
+      void main(){vec4 mv=modelViewMatrix*vec4(position,1.);${FADE}vC=color;gl_PointSize=size*uPx*(4.0/-mv.z);gl_Position=projectionMatrix*mv;}`,
+    fragmentShader: `varying vec3 vC;varying float vA;void main(){float d=length(gl_PointCoord-.5);if(d>.5)discard;
+      float a=smoothstep(.5,.0,d);gl_FragColor=vec4(vC*(.8+1.*a),min(1.,a*1.25)*vA);}`
+  })));
+}
+// constellation figures: each segment subdivided along the great circle so it hugs the shell
+{
+  const pts = [];
+  for (const fig of SKY.lines) for (const seg of fig) for (let i = 1; i < seg.length; i++) {
+    const a = S(...seg[i - 1], 1), b = S(...seg[i], 1), steps = 8;
+    let prev = a.clone().multiplyScalar(R);
+    for (let k = 1; k <= steps; k++) {
+      const q = new THREE.Vector3().lerpVectors(a, b, k / steps).normalize().multiplyScalar(R);
+      pts.push(prev.x, prev.y, prev.z, q.x, q.y, q.z); prev = q;
+    }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  cons.add(new THREE.LineSegments(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `varying float vA;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);${FADE}gl_Position=projectionMatrix*mv;}`,
+    fragmentShader: `varying float vA;void main(){gl_FragColor=vec4(.45,.68,1.,.5*vA);}` })));
+}
+// text sprites (constellation names, bright stars, city)
+const labels = [];
+function label(text, pos, { size = .055, color = '#9cc3ff', group = sky, fade = true, bold = false, anchor = null } = {}) {
+  const cv = document.createElement('canvas'), g = cv.getContext('2d'), fs = 48, font = `${bold ? 700 : 500} ${fs}px system-ui,sans-serif`;
+  g.font = font; const w = Math.ceil(g.measureText(text).width) + 16; cv.width = w; cv.height = fs + 16;
+  g.font = font; g.fillStyle = color; g.textBaseline = 'middle'; g.shadowColor = '#000'; g.shadowBlur = 8; g.fillText(text, 8, cv.height / 2);
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }));
+  sp.scale.set(size * w / cv.height, size, 1); sp.position.copy(pos); if (anchor) sp.center.set(...anchor); group.add(sp); if (fade) labels.push(sp); return sp;
+}
+for (const [ra, dec, name, rank] of SKY.cons) if (rank <= 2) label(name.toUpperCase(), S(ra, dec, R * 1.002), { size: .05, color: '#7fa7e0', group: cons });
+for (const [ra, dec, name] of SKY.names) label(name, S(ra, dec, R * 1.002).add(new THREE.Vector3(0, -.035, 0)), { size: .048, color: '#f2f5ff' });
+
+// ---------------- City pin + zenith line
+const pinG = new THREE.Group(); sc.add(pinG);
+{
+  const up = P(CFG.lat, CFG.lon, 1).normalize(), h = .07;
+  const body = new THREE.Group();
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(.012, h, 24), new THREE.MeshBasicMaterial({ color: 0xd8dde6 }));
+  cone.rotation.x = Math.PI; cone.position.y = h / 2;               // apex on the surface
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.02, 24, 16), new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
+  head.position.y = h + .012;
+  body.add(cone, head); body.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up); body.position.copy(up);
+  pinG.add(body);
+  label(CFG.label, up.clone().multiplyScalar(1 + h + .03), { size: .07, color: '#ffffff', group: pinG, fade: false, bold: true, anchor: [1.3, .5] });
+  // zenith line from the pin to the star map, and a ring where it meets the sky
+  const zl = new THREE.Line(new THREE.BufferGeometry().setFromPoints([up.clone().multiplyScalar(1 + h + .03), up.clone().multiplyScalar(R)]),
+    new THREE.LineDashedMaterial({ color: 0xff6b5e, dashSize: .03, gapSize: .02, transparent: true, opacity: .85 }));
+  zl.computeLineDistances(); sky.add(zl);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(.035, .045, 48), new THREE.MeshBasicMaterial({ color: 0xff6b5e, side: THREE.DoubleSide, transparent: true, opacity: .9, depthWrite: false }));
+  ring.position.copy(up.clone().multiplyScalar(R)); ring.lookAt(0, 0, 0); sky.add(ring);
+  label('zenith', up.clone().multiplyScalar(R * 1.002), { size: .045, color: '#ff8a80', anchor: [-.35, .5] });
+}
+
+pinG.traverse(o => o.renderOrder = 5); sky.traverse(o => o.renderOrder = 3);
+
+// ---------------- UI
+if (CFG.layers) {
+  $('cl').hidden = false; $('oExag').value = CFG.exag; $('exv').textContent = CFG.exag;
+  const csync = () => {
+    const on = $('oCld').checked, d3 = $('o3d').checked, e = +$('oExag').value;
+    clouds.visible = on; U.uClouds.value = on ? 1 : 0; U.uShadow.value = $('oShd').checked ? 1 : 0;
+    U.uExag.value = d3 ? e : 0; $('exv').textContent = e;
+    $('o3d').disabled = $('oShd').disabled = !on; $('oExag').disabled = !(on && d3);
+    $('exnote').textContent = on && d3 ? `Cloud heights exaggerated ×${e}. ` : '';
+  };
+  ['oCld', 'o3d', 'oShd', 'oExag'].forEach(id => $(id).addEventListener('input', csync)); csync();
+}
+const sync = () => { document.body.classList.toggle('explore', $('oExp').checked && $('oStars').checked); sky.visible = $('oStars').checked; cons.visible = $('oCons').checked; pinG.visible = $('oPin').checked; grid.visible = $('oGrid').checked;
+  $('oCons').disabled = $('oExp').disabled = !$('oStars').checked; if (!$('oExp').checked || !$('oStars').checked) hideTip(); };
+// ---- explore stars: hover (or tap) near a star for its name
+const tip = $('tip');
+const ring = new THREE.Mesh(new THREE.RingGeometry(.022, .028, 40), new THREE.MeshBasicMaterial({ color: 0xffd36b, side: THREE.DoubleSide, transparent: true, depthWrite: false }));
+ring.visible = false; ring.renderOrder = 6; sc.add(ring);
+function hideTip() { tip.hidden = true; ring.visible = false; }
+let px = -1, py = -1, pending = false, dragging = false;
+const cv = r.domElement;
+cv.addEventListener('pointerdown', e => { dragging = false; if (e.pointerType !== 'mouse') { px = e.clientX; py = e.clientY; pending = true; } });
+cv.addEventListener('pointermove', e => { if (e.buttons) { dragging = true; hideTip(); return; } px = e.clientX; py = e.clientY; pending = true; });
+cv.addEventListener('pointerup', () => { dragging = false; });
+cv.addEventListener('pointerleave', hideTip);
+const pv = new THREE.Vector3(), sv = new THREE.Vector3();
+function pickStar() {
+  pending = false;
+  if (!$('oExp').checked || !sky.visible || dragging || !starPos) return hideTip();
+  const W = innerWidth, H = innerHeight, C = cam.position, cc = C.lengthSq() - 1;
+  let best = -1, bestScore = 1e9;
+  for (let i = 0, n = SKY.stars.length; i < n; i++) {
+    pv.set(starPos[3 * i], starPos[3 * i + 1], starPos[3 * i + 2]);
+    sv.copy(pv).project(cam);
+    if (sv.z > 1) continue;
+    const d = Math.hypot((sv.x + 1) / 2 * W - px, (1 - sv.y) / 2 * H - py);
+    if (d > 16) continue;
+    // hidden behind the Earth? (segment camera -> star meets the unit sphere)
+    const dx = pv.x - C.x, dy = pv.y - C.y, dz = pv.z - C.z, a = dx * dx + dy * dy + dz * dz, b = 2 * (C.x * dx + C.y * dy + C.z * dz);
+    const disc = b * b - 4 * a * cc;
+    if (disc > 0) { const t = (-b - Math.sqrt(disc)) / (2 * a); if (t > 0 && t < 1) continue; }
+    const far = pv.dot(C) < 0 ? 6 : 0;                     // far side of the shell: only if nothing nearer
+    const score = d - (6 - SKY.stars[i][2]) * 1.6 + far;  // brighter stars win ties
+    if (score < bestScore) { bestScore = score; best = i; }
+  }
+  if (best < 0) return hideTip();
+  const [ra, dec, mag, bv, name, des] = SKY.stars[best];
+  tip.textContent = '';
+  const b = document.createElement('b'); b.textContent = name || des || 'star'; tip.append(b);
+  if (name && des) { tip.append(document.createElement('br')); tip.append(des); }
+  tip.append(document.createElement('br'));
+  const m = document.createElement('span'); m.textContent = `magnitude ${mag.toFixed(2).replace('-', '−')}`; tip.append(m);
+  const flip = px > innerWidth - 260;
+  tip.style.left = px + 'px'; tip.style.top = py + 'px';
+  tip.style.transform = flip ? 'translate(calc(-100% - 14px),-50%)' : 'translate(14px,-50%)';
+  tip.hidden = false;
+  pv.set(starPos[3 * best], starPos[3 * best + 1], starPos[3 * best + 2]);
+  ring.position.copy(pv); ring.lookAt(cam.position); ring.visible = true;
+}
+
+$('oStars').checked = CFG.starsOn; ['oStars', 'oCons', 'oExp', 'oPin', 'oGrid'].forEach(id => $(id).onchange = sync); sync();
+const sp = $('spin'); sp.onclick = () => { ctl.autoRotate = !ctl.autoRotate; sp.textContent = ctl.autoRotate ? 'Pause' : 'Spin'; };
+$('go').textContent = 'Go to ' + CFG.label;
+$('go').onclick = () => { centreOnCity(); ctl.autoRotate = false; sp.textContent = 'Spin'; };
+
+const rs = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); };
+addEventListener('resize', rs); rs(); centreOnCity();
+const tmp = new THREE.Vector3();
+(function f() {
+  ctl.update();
+  const cd = cam.position.clone().normalize();
+  for (const s of labels) { tmp.copy(s.position).normalize(); s.material.opacity = Math.max(.12, Math.min(1, (tmp.dot(cd) + .15) / .5)); }
+  if (pending || (ring.visible && ctl.autoRotate)) pickStar();
+  if (ring.visible) ring.lookAt(cam.position);
+  r.render(sc, cam); requestAnimationFrame(f);
+})();
+</script>
+<img id="earth" hidden alt="" src="__TEX__"><img id="calpha" hidden alt="" src="__ALPHA__"><img id="cheight" hidden alt="" src="__HEIGHT__">
+</body></html>"""
+page = (page.replace("__TITLE__", html.escape(title)).replace("__SUB__", html.escape(sub))
+            .replace("__CFG__", safe(json.dumps(cfg, ensure_ascii=False)))
+            .replace("__SKY__", safe(sky))
+            .replace("__THREE__", "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js" if cdn == "1" else js(vendor / "three.module.min.js"))
+            .replace("__ORBIT__", "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js" if cdn == "1" else js(vendor / "OrbitControls.js"))
+            .replace("__TEX__", "data:image/jpeg;base64," + base64.b64encode(raw).decode())
+            .replace("__ALPHA__", "data:image/jpeg;base64," + base64.b64encode(alpha_raw).decode() if alpha_raw else "")
+            .replace("__HEIGHT__", "data:image/png;base64," + base64.b64encode(height_raw).decode() if height_raw else ""))
+tmp_out = f"{out}.tmp{os.getpid()}"
+Path(tmp_out).write_text(page, encoding="utf-8"); os.replace(tmp_out, out)   # atomic
+print(f"wrote {out}  ({len(page)/1e6:.1f} MB, texture {len(raw)/1e6:.1f} MB)")
+PY
