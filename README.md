@@ -5,7 +5,11 @@ weather-satellite data: a cloud layer with true 3D cloud tops and shadows, day/n
 real sun position, a star map placed for that instant, and a pin on the city you choose. The result is a
 **single self-contained HTML file**. Open it from disk or email it, with no server and no internet needed to view it.
 
-![The globe for İzmir, 24 July 2024, 12:00 local time](docs/izmir_globe.jpg)
+[![The globe for İzmir, 24 July 2024, 12:00 local time](docs/izmir_globe.jpg)](https://oyetkin.github.io/GlobeVisualizer/izmir.html)
+
+**[▶ Open the interactive globe](https://oyetkin.github.io/GlobeVisualizer/izmir.html)**: spin it, zoom in on the
+3D clouds, hover the stars. It's the file the example below produces, at 4096 px (8.6 MB, so give it a few
+seconds to load). [`docs/izmir.html`](docs/izmir.html) is the same file; download it to open it offline.
 
 ## Example: İzmir, Turkey, 24 July 2024
 
