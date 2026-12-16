@@ -115,12 +115,11 @@ CITIES = {
     "fiji": (-18.1248, 178.4501, "Pacific/Fiji"), "guam": (13.4443, 144.7937, "Pacific/Guam"),
 }
 
+# abbreviations and current alternate names / spellings only (no historical names)
 ALIASES = {
     "nyc": "new york", "new york city": "new york", "la": "los angeles", "sf": "san francisco",
     "washington dc": "washington", "dc": "washington", "st. louis": "st louis", "saint louis": "st louis",
-    "dfw": "dallas", "smyrna": "izmir", "constantinople": "istanbul", "phocaea": "foca",
-    "antep": "gaziantep", "kiev": "kyiv", "peking": "beijing", "bombay": "mumbai", "calcutta": "kolkata",
-    "madras": "chennai", "bengaluru": "bangalore", "saigon": "ho chi minh city", "rangoon": "yangon",
+    "dfw": "dallas", "antep": "gaziantep", "kiev": "kyiv", "bengaluru": "bangalore",
     "st petersburg": "saint petersburg", "sankt peterburg": "saint petersburg", "mexico": "mexico city",
     "sao paolo": "sao paulo", "kuwait city": "kuwait", "rio": "rio de janeiro", "hcmc": "ho chi minh city",
 }
@@ -180,7 +179,7 @@ def lookup(name, online=True):
 
 if __name__ == "__main__":
     import sys
-    for n in sys.argv[1:] or ["Seattle", "izmir", "İzmir", "new-york", "Foça", "Smyrna"]:
+    for n in sys.argv[1:] or ["Seattle", "izmir", "İzmir", "new-york", "Foça", "nyc"]:
         try:
             print(f"{n!r:16} -> {lookup(n, online=False)}")
         except LookupError as e:
