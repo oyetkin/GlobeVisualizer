@@ -233,6 +233,17 @@ button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offse
 #opts input{width:18px;height:18px;accent-color:#4fb3e8}
 #opts hr{border:0;border-top:1px solid #1e3350;margin:4px 0}
 #opts .rng{flex-wrap:wrap;gap:4px 8px}#opts .rng input{width:150px;height:28px}#opts output{min-width:2.5em;color:#9cc3ff}
+#lay[aria-expanded=true]{background:#24557f}
+/* phones: tighter controls, smaller caption, panel collapsed by default (Layers button) */
+@media (max-width:600px){
+  #ui{top:8px;right:8px;gap:6px}#btns{gap:6px}
+  button{min-height:40px;padding:0 11px;font-size:14px}
+  #opts{padding:4px 10px;font-size:14px;max-height:calc(100vh - 150px);overflow:auto}
+  #opts label{min-height:34px;gap:7px}#opts .rng input{width:110px}
+  #cap{left:10px;right:10px;bottom:8px}
+  #cap h1{font-size:19px;margin-bottom:2px}#cap div{font-size:12.5px;line-height:1.35}
+  #cap small{display:block;font-size:10.5px;line-height:1.3;margin-top:2px}
+}
 #load{position:fixed;inset:0;display:grid;place-items:center;color:#8aa}
 #tip{position:fixed;pointer-events:none;background:rgba(6,12,24,.92);border:1px solid #2b4a72;border-radius:8px;padding:6px 10px;font-size:14px;line-height:1.35;color:#d6e2f0;white-space:nowrap;transform:translate(14px,-50%);z-index:5}
 #tip b{color:#fff;font-size:15px}#tip span{color:#8fa6c0}
@@ -241,7 +252,7 @@ body.explore #c{cursor:crosshair}
 <canvas id="c"></canvas><div id="load">loading…</div><div id="tip" hidden></div>
 <div id="cap"><h1>__TITLE__</h1><div>__SUB__</div><small><span id="exnote"></span>Star map seen from outside the celestial sphere, so constellations appear mirror-reversed. Star data: d3-celestial.</small></div>
 <div id="ui">
-  <div id="btns"><button id="spin">Spin</button><button id="go"></button></div>
+  <div id="btns"><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
   <div id="opts">
     <label><input type="checkbox" id="oStars"> Star map</label>
     <label><input type="checkbox" id="oCons" checked> Constellations</label>
@@ -500,6 +511,15 @@ function pickStar() {
 }
 
 $('oStars').checked = CFG.starsOn; ['oStars', 'oCons', 'oExp', 'oPin', 'oGrid'].forEach(id => $(id).onchange = sync); sync();
+// ---- Layers button: collapse/expand the options panel (collapsed by default on phones; choice remembered)
+{
+  const lay = $('lay'), opts = $('opts'), KEY = 'globe.layersOpen';
+  let open = !matchMedia('(max-width:600px)').matches;
+  try { const v = localStorage.getItem(KEY); if (v !== null) open = v === '1'; } catch (e) {}
+  const show = o => { opts.hidden = !o; lay.setAttribute('aria-expanded', String(o)); lay.textContent = o ? 'Layers ▴' : 'Layers ▾'; };
+  show(open);
+  lay.onclick = () => { open = opts.hidden; show(open); try { localStorage.setItem(KEY, open ? '1' : '0'); } catch (e) {} };
+}
 const sp = $('spin'); sp.onclick = () => { ctl.autoRotate = !ctl.autoRotate; sp.textContent = ctl.autoRotate ? 'Pause' : 'Spin'; };
 $('go').textContent = 'Go to ' + CFG.label;
 $('go').onclick = () => { centreOnCity(); ctl.autoRotate = false; sp.textContent = 'Spin'; };
