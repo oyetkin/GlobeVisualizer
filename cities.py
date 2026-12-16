@@ -115,11 +115,13 @@ CITIES = {
     "fiji": (-18.1248, 178.4501, "Pacific/Fiji"), "guam": (13.4443, 144.7937, "Pacific/Guam"),
 }
 
-# abbreviations and current alternate names / spellings only (no historical names)
+# abbreviations and alternate names / spellings (no historical names for Turkish cities)
 ALIASES = {
     "nyc": "new york", "new york city": "new york", "la": "los angeles", "sf": "san francisco",
     "washington dc": "washington", "dc": "washington", "st. louis": "st louis", "saint louis": "st louis",
     "dfw": "dallas", "antep": "gaziantep", "kiev": "kyiv", "bengaluru": "bangalore",
+    "peking": "beijing", "bombay": "mumbai", "calcutta": "kolkata", "madras": "chennai",
+    "saigon": "ho chi minh city", "rangoon": "yangon",
     "st petersburg": "saint petersburg", "sankt peterburg": "saint petersburg", "mexico": "mexico city",
     "sao paolo": "sao paulo", "kuwait city": "kuwait", "rio": "rio de janeiro", "hcmc": "ho chi minh city",
 }
