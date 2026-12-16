@@ -2,61 +2,57 @@
 
 The page `docs/izmir_vr.html` (and any globe built with `package_globe_v2.sh`) has an **Enter VR** button in
 Meta Quest Browser and in Safari on Apple Vision Pro. Browsers only allow VR on secure pages: **https**, or
-**localhost**. There are two ways to get the page onto a headset.
+**localhost**. `start_vr.sh` serves the pages either way. It needs only `python3` and `openssl` (both come
+with macOS), installs nothing, and the only files it writes are a self-signed certificate in `.vr/`.
 
-## A. Quest 2 over USB from your Mac (for development)
-
-### One-time setup on the Mac (Intel or Apple silicon)
-
-1. **python3 and git**: `python3 --version`. If macOS offers to install the Command Line Tools, accept, or run
-   `xcode-select --install`.
-2. **Android Platform Tools (`adb`)**: download Google's
-   [platform-tools for Mac](https://dl.google.com/android/repository/platform-tools-latest-darwin.zip), then
-   ```bash
-   unzip ~/Downloads/platform-tools-latest-darwin.zip -d ~
-   echo 'export PATH="$HOME/platform-tools:$PATH"' >> ~/.zshrc && source ~/.zshrc
-   adb version
-   ```
-   (If macOS blocks `adb` the first time: System Settings → Privacy & Security → Allow Anyway.)
-3. **Google Chrome** (optional): `chrome://inspect/#devices` gives you DevTools for the page in the headset.
-4. **Meta Quest Developer Hub** (optional): casting the headset view to the Mac, adb over Wi-Fi.
-
-Not needed for VR: Xcode, Unity, Node, or the Python packages in `requirements.txt` (those only build new
-globes from satellite data).
-
-### One-time setup of the Quest 2
-
-1. Update the headset: Settings → System → Software update (Quest Browser updates with it).
-2. Meta developer account: on the Meta Horizon Developer Dashboard, verify your account (SMS two-factor or a
-   payment method) and create or join a team (organisation).
-3. On your phone, in the **Meta Horizon** app: tap the headset icon → your Quest 2 → Developer mode → on.
-   Restart the headset.
-4. Connect the Quest to the Mac with a **USB-C data cable** (charge-only cables don't work). In the headset,
-   accept **Allow USB debugging** and tick *Always allow from this computer*.
-5. Check on the Mac: `adb devices` lists the headset as `device`.
-
-Nothing has to be installed on the Quest itself.
-
-### Every time
+## A. Over Wi-Fi (default; no developer mode, no cable)
 
 ```bash
 cd GlobeVisualizer
-./serve_vr.sh                      # serves this folder on port 8000 and maps the port onto the Quest
+./start_vr.sh
 ```
 
-In the headset, open Quest Browser at `http://localhost:8000/docs/izmir_vr.html`, wait for the globe
-(8.7 MB), press **Enter VR** and allow it. Exit with the panel's *Exit VR* button or the Meta button.
+1. The first time, macOS asks whether Python may accept incoming network connections: **Allow**.
+2. Put the headset on the same Wi-Fi as the Mac and open the address the script prints, e.g.
+   `https://192.168.1.27:8443/izmir_vr.html`
+3. Accept the certificate warning once (Quest Browser: *Advanced → Proceed*; Safari on Vision Pro:
+   *Show Details → visit this website*). It appears because the certificate is self-signed.
+4. Wait for the globe (8.7 MB), then press **Enter VR**.
 
-Debugging: Chrome on the Mac → `chrome://inspect/#devices` → *inspect* under the Quest Browser tab.
-In its console, `globe` gives access to the VR state.
+Stop the server with Ctrl-C. If the Mac's address changes, the script makes a new certificate and the
+headset asks once more.
 
-## B. Any headset over https (Vision Pro, or a Quest without the cable)
+If the headset can't reach the page (no request lines appear in the Terminal), the network is probably
+isolating devices from each other (common on guest and office Wi-Fi): use B. If you clicked *Deny* on
+the firewall prompt: System Settings → Network → Firewall → Options → Python → Allow incoming connections.
 
-Put the page on an https site. The repository's GitHub Pages site already serves `docs/`; once
-`docs/izmir_vr.html` is on the branch Pages publishes (usually `main`), open
+## B. Quest over USB (needs developer mode)
 
-    https://oyetkin.github.io/GlobeVisualizer/docs/izmir_vr.html
+One-time setup:
 
-in Quest Browser or in Safari on Vision Pro (visionOS 2 or later), and press **Enter VR**. On Vision Pro,
-look at a button and pinch; pinch and move to turn the globe; pinch with both hands to resize; a quick pinch
-on a star names it.
+1. Android Platform Tools (`adb`): unzip Google's
+   `https://dl.google.com/android/repository/platform-tools-latest-darwin.zip` somewhere and put that
+   `platform-tools` folder on your PATH.
+2. Developer mode: verify your account and join or create a team on the Meta Horizon Developer Dashboard,
+   then turn on Developer mode for the headset in the Meta Horizon phone app and restart the headset.
+3. Connect with a USB-C **data** cable and accept *Allow USB debugging* in the headset.
+
+Then:
+
+```bash
+./start_vr.sh --usb
+```
+
+and open `http://localhost:8000/izmir_vr.html` in Quest Browser.
+
+Debugging (either route): Chrome on the Mac → `chrome://inspect/#devices` lists Quest Browser tabs when the
+Quest is connected by USB. In the page's console, `globe` gives access to the VR state.
+
+## In VR
+
+| Action | Quest (controllers) | Vision Pro |
+|---|---|---|
+| Turn the globe | Hold trigger and move the controller | Pinch and move your hand |
+| Resize | Both triggers and pull apart / together, or thumbstick up/down | Pinch with both hands and pull apart / together |
+| Name a star | Point and click the trigger | Look at it and pinch quickly |
+| Layers, spin, size, face the city, exit | Point at the panel and click | Look at a button and pinch |

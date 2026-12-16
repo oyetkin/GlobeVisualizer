@@ -69,7 +69,8 @@ or `-p LAT,LON,LABEL`.
 ### In VR (proof of concept)
 
 The same page opens as immersive VR in Meta Quest Browser and in Safari on Apple Vision Pro (visionOS 2 or
-later). WebXR needs a secure page: open it from https (e.g. GitHub Pages), or from `localhost`. The globe
+later). WebXR needs a secure page: open it from https (e.g. GitHub Pages), or run `./start_vr.sh` on
+your Mac and open the address it prints in the headset (see [VR_SETUP.md](VR_SETUP.md)). The globe
 appears 1 m in front of you with the city facing you, and a control panel below it.
 
 | Action | Quest (controllers) | Vision Pro |
