@@ -43,8 +43,8 @@ lit by the noon sun, with shadows on the ground.*
 ./package_globe_v2.sh --build --utc 2024-07-24T09:00                          # plain UTC, Dallas pin
 ```
 
-About 200 cities are built in (`cities.py`), with time zones, Turkish spellings (`--izmir` → İzmir,
-`--foca` → Foça) and old names (Smyrna). Others are looked up on OpenStreetMap; their time zone needs
+About 200 cities are built in (`cities.py`), with time zones and Turkish spellings (`--izmir` → İzmir,
+`--foca` → Foça). Others are looked up on OpenStreetMap; their time zone needs
 `python3 -m pip install timezonefinder`. The globe pins and centres on that city; override with `-c NAME`
 or `-p LAT,LON,LABEL`.
 
