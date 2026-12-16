@@ -34,7 +34,7 @@ fi
 if [ "$MODE" = usb ]; then
   PORT=${PORT:-8000}
   command -v adb >/dev/null || { echo ">> adb not found (Android Platform Tools); see VR_SETUP.md" >&2; exit 1; }
-  state=$(adb devices | awk 'NR>1 && NF>=2 {print $2; exit}')
+  state=$(adb devices 2>/dev/null | awk 'NR>1 && NF>=2 {print $2; exit}' || true)
   case "$state" in
     device)       adb reverse "tcp:$PORT" "tcp:$PORT" >/dev/null ;;
     unauthorized) echo ">> Quest found but not authorised: accept 'Allow USB debugging' in the headset, then rerun" >&2; exit 1 ;;
