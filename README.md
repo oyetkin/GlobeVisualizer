@@ -58,6 +58,7 @@ or `-p LAT,LON,LABEL`.
 |---|---|
 | Drag / scroll / pinch | Spin and zoom |
 | Spin, Go to *city* | Auto-rotate; return to the city |
+| Layers | Show or hide the options panel (starts hidden on phones; the page remembers your choice) |
 | Star map, Constellations | Translucent celestial sphere for that moment; the stars above a place are those at its zenith |
 | Explore stars | Hover or tap a star for its name, designation and magnitude (5,044 stars) |
 | City pin | Pin with a dashed line up to the zenith |
