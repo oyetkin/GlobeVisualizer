@@ -64,6 +64,22 @@ or `-p LAT,LON,LABEL`.
 | City pin | Pin with a dashed line up to the zenith |
 | Clouds, 3D cloud tops, Cloud shadows | Separate cloud layer, its relief and its shadows |
 | Height × | Cloud-height exaggeration, ×1 to ×60 |
+| Enter VR | Shown in VR browsers (Meta Quest Browser, Safari on Apple Vision Pro) when the page is served over https |
+
+### In VR (proof of concept)
+
+The same page opens as immersive VR in Meta Quest Browser and in Safari on Apple Vision Pro (visionOS 2 or
+later). WebXR needs a secure page: open it from https (e.g. GitHub Pages), or from `localhost`. The globe
+appears 1 m in front of you with the city facing you, and a control panel below it.
+
+| Action | Quest (controllers) | Vision Pro |
+|---|---|---|
+| Turn the globe | Hold trigger and move the controller | Pinch and move your hand |
+| Resize | Both triggers and pull apart / together, or thumbstick up/down | Pinch with both hands and pull apart / together |
+| Name a star | Point and click the trigger | Look at it and pinch quickly |
+| Layers, spin, size, face the city, exit | Point at the panel and click | Look at a button and pinch |
+
+Make the globe big enough and you stand inside the star map, where the constellations are no longer mirror-reversed.
 
 ## How it works
 

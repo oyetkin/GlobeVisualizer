@@ -234,6 +234,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offse
 #opts hr{border:0;border-top:1px solid #1e3350;margin:4px 0}
 #opts .rng{flex-wrap:wrap;gap:4px 8px}#opts .rng input{width:150px;height:28px}#opts output{min-width:2.5em;color:#9cc3ff}
 #lay[aria-expanded=true]{background:#24557f}
+#vr{background:#6a3fa0}#vr:disabled{background:#3a3150;color:#bbb;cursor:default}
 /* phones: tighter controls, smaller caption, panel collapsed by default (Layers button) */
 @media (max-width:600px){
   #ui{top:8px;right:8px;gap:6px}#btns{gap:6px}
@@ -252,7 +253,7 @@ body.explore #c{cursor:crosshair}
 <canvas id="c"></canvas><div id="load">loading…</div><div id="tip" hidden></div>
 <div id="cap"><h1>__TITLE__</h1><div>__SUB__</div><small><span id="exnote"></span>Star map seen from outside the celestial sphere, so constellations appear mirror-reversed. Star data: d3-celestial.</small></div>
 <div id="ui">
-  <div id="btns"><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
+  <div id="btns"><button id="vr" hidden>Enter VR</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
   <div id="opts">
     <label><input type="checkbox" id="oStars"> Star map</label>
     <label><input type="checkbox" id="oCons" checked> Constellations</label>
@@ -284,6 +285,8 @@ const ctl = new OrbitControls(cam, r.domElement);
 ctl.enableDamping = true; ctl.enablePan = false; ctl.minDistance = 1.25; ctl.maxDistance = 14;
 ctl.autoRotate = false; ctl.autoRotateSpeed = .5;   // start still, centred on the city
 const R = CFG.starR;
+// holder: where the globe sits in VR (identity on a normal screen); world: the Earth-fixed frame
+const holder = new THREE.Group(), world = new THREE.Group(); holder.add(world); sc.add(holder);
 // distance at which the whole Earth fills ~66% of the shorter screen side
 function fitDistance() {
   const v = cam.fov * D / 2, h = Math.atan(Math.tan(v) * cam.aspect);
@@ -306,7 +309,7 @@ if (CFG.layers) {
   U = { uGround: { value: tex }, uAlpha: { value: aT }, uHeight: { value: hT }, uSun: { value: sun },
         uExag: { value: CFG.exag }, uZmax: { value: CFG.zmax / 6371000 }, uShadow: { value: 1 }, uClouds: { value: 1 } };
   const UV = 'vec2 toUv(vec3 p){return vec2(atan(-p.z,p.x)/6.2831853+.5, asin(clamp(p.y,-1.,1.))/3.1415927+.5);}';
-  sc.add(new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), new THREE.ShaderMaterial({ uniforms: U,
+  world.add(new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), new THREE.ShaderMaterial({ uniforms: U,
     vertexShader: 'varying vec2 vUv;varying vec3 vP;void main(){vUv=uv;vP=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader: `uniform sampler2D uGround,uAlpha,uHeight;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
       varying vec2 vUv;varying vec3 vP;${UV}
@@ -343,18 +346,18 @@ if (CFG.layers) {
         vec3 cn=vec3(.50,.58,.70)*(.55+.45*hn)*mix(1.,.85+.3*(1.-dot(fn,vN)),.5);
         gl_FragColor=vec4(mix(cn,cd,day),a);
       }` }));
-  clouds.renderOrder = 1; sc.add(clouds);
+  clouds.renderOrder = 1; world.add(clouds);
 } else {
   tex.colorSpace = THREE.SRGBColorSpace;
-  sc.add(new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), new THREE.MeshBasicMaterial({ map: tex })));
+  world.add(new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), new THREE.MeshBasicMaterial({ map: tex })));
 }
 const gc = document.createElement('canvas'); gc.width = 2048; gc.height = 1024; { const g = gc.getContext('2d');
   g.strokeStyle = 'rgba(255,210,90,.55)'; g.lineWidth = 1.5;
   for (let x = 0; x <= 2048; x += 2048 / 24) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 1024); g.stroke(); }
   for (let y = 0; y <= 1024; y += 1024 / 12) { g.beginPath(); g.moveTo(0, y); g.lineTo(2048, y); g.stroke(); } }
 const grid = new THREE.Mesh(new THREE.SphereGeometry(1.001, 128, 64), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(gc), transparent: true, depthWrite: false }));
-grid.visible = false; sc.add(grid);
-sc.add(new THREE.Mesh(new THREE.SphereGeometry(1.025, 96, 48), new THREE.ShaderMaterial({
+grid.visible = false; world.add(grid);
+world.add(new THREE.Mesh(new THREE.SphereGeometry(1.025, 96, 48), new THREE.ShaderMaterial({
   side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
   vertexShader: 'varying vec3 n,v;void main(){n=normalize(normalMatrix*normal);vec4 m=modelViewMatrix*vec4(position,1.);v=normalize(-m.xyz);gl_Position=projectionMatrix*m;}',
   fragmentShader: 'varying vec3 n,v;void main(){float k=pow(1.-abs(dot(n,v)),3.);gl_FragColor=vec4(.35,.6,1.,1.)*k*1.3;}' })));
@@ -367,8 +370,8 @@ const when = CFG.iso ? new Date(CFG.iso) : new Date();
 const n = (when - Date.UTC(2000, 0, 1, 12)) / 864e5;
 const GMST = ((280.46061837 + 360.98564736629 * n) % 360 + 360) % 360;      // degrees
 const S = (ra, dec, rr = R) => P(dec, ra - GMST, rr);                       // RA/Dec -> Earth-fixed
-const sky = new THREE.Group(), cons = new THREE.Group(); sky.add(cons); sc.add(sky);
-let starPos = null;
+const sky = new THREE.Group(), cons = new THREE.Group(); sky.add(cons); world.add(sky);
+let starPos = null, starMat = null;
 
 // faint translucent shell
 sky.add(new THREE.Mesh(new THREE.SphereGeometry(R, 96, 48), new THREE.MeshBasicMaterial({ color: 0x2a4f8a, transparent: true, opacity: .07, depthWrite: false })));
@@ -390,10 +393,10 @@ function bv2rgb(bv) {      // rough B-V -> colour
   starPos = pos;
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.setAttribute('size', new THREE.BufferAttribute(siz, 1));
-  sky.add(new THREE.Points(g, new THREE.ShaderMaterial({
-    uniforms: { uPx: { value: r.getPixelRatio() } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `attribute float size;attribute vec3 color;varying vec3 vC;varying float vA;uniform float uPx;
-      void main(){vec4 mv=modelViewMatrix*vec4(position,1.);${FADE}vC=color;gl_PointSize=size*uPx*(4.0/-mv.z);gl_Position=projectionMatrix*mv;}`,
+  sky.add(new THREE.Points(g, starMat = new THREE.ShaderMaterial({
+    uniforms: { uPx: { value: r.getPixelRatio() }, uK: { value: 1 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    vertexShader: `attribute float size;attribute vec3 color;varying vec3 vC;varying float vA;uniform float uPx,uK;
+      void main(){vec4 mv=modelViewMatrix*vec4(position,1.);${FADE}vC=color;gl_PointSize=size*uPx*(4.0*uK/-mv.z);gl_Position=projectionMatrix*mv;}`,
     fragmentShader: `varying vec3 vC;varying float vA;void main(){float d=length(gl_PointCoord-.5);if(d>.5)discard;
       float a=smoothstep(.5,.0,d);gl_FragColor=vec4(vC*(.8+1.*a),min(1.,a*1.25)*vA);}`
   })));
@@ -428,7 +431,7 @@ for (const [ra, dec, name, rank] of SKY.cons) if (rank <= 2) label(name.toUpperC
 for (const [ra, dec, name] of SKY.names) label(name, S(ra, dec, R * 1.002).add(new THREE.Vector3(0, -.035, 0)), { size: .048, color: '#f2f5ff' });
 
 // ---------------- City pin + zenith line
-const pinG = new THREE.Group(); sc.add(pinG);
+const pinG = new THREE.Group(); world.add(pinG);
 {
   const up = P(CFG.lat, CFG.lon, 1).normalize(), h = .07;
   const body = new THREE.Group();
@@ -475,8 +478,8 @@ const cv = r.domElement;
 const pv = new THREE.Vector3(), sv = new THREE.Vector3();
 const exploring = () => $('oExp').checked && sky.visible && starPos;
 
-function behindEarth(p) {          // does the segment camera -> p meet the unit sphere?
-  const C = cam.position, dx = p.x - C.x, dy = p.y - C.y, dz = p.z - C.z;
+function behindEarth(p, C = cam.position) {   // does the segment C -> p meet the unit sphere?
+  const dx = p.x - C.x, dy = p.y - C.y, dz = p.z - C.z;
   const a = dx * dx + dy * dy + dz * dz, b = 2 * (C.x * dx + C.y * dy + C.z * dz), disc = b * b - 4 * a * (C.lengthSq() - 1);
   if (disc <= 0) return false;
   const t = (-b - Math.sqrt(disc)) / (2 * a); return t > 0 && t < 1;
@@ -585,16 +588,230 @@ $('go').onclick = () => { centreOnCity(); ctl.autoRotate = false; sp.textContent
 
 const rs = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); };
 addEventListener('resize', rs); rs(); centreOnCity();
-const tmp = new THREE.Vector3();
-(function f() {
-  ctl.update();
-  const cd = cam.position.clone().normalize();
-  for (const s of labels) { tmp.copy(s.position).normalize(); s.material.opacity = Math.max(.12, Math.min(1, (tmp.dot(cd) + .15) / .5)); }
-  if (pending || (ring.visible && ctl.autoRotate)) pickStar();
-  if (tapLabels.length) updateTapLabels();
-  if (ring.visible) ring.lookAt(cam.position);
-  r.render(sc, cam); requestAnimationFrame(f);
-})();
+// ---------------- WebXR: immersive VR in Meta Quest Browser and in Safari on Apple Vision Pro
+// Input comes straight from the XR session's select events, so the same code serves Quest controllers
+// ('tracked-pointer') and Vision Pro look-and-pinch ('transient-pointer', which exists only during a pinch).
+//   pinch / trigger + move: turn the globe   ·   two hands: resize   ·   quick pinch on a star: name it
+//   panel below the globe: layers, spin, size, face city, exit   ·   Quest thumbstick: up/down size, left/right spin
+r.xr.enabled = true; r.xr.setReferenceSpaceType('local');
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const XR = { session: null, placed: false, scale: .35, spin: false, drags: new Map(), pinch: null, picks: [], rays: new Map(), hover: null };
+const cloudGeo = clouds ? clouds.geometry : null; let cloudGeoXR = null;
+const vrBtn = $('vr');
+if (!window.isSecureContext) { vrBtn.hidden = false; vrBtn.disabled = true; vrBtn.textContent = 'VR needs https'; }
+else if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok => { vrBtn.hidden = !ok; }, () => {});
+vrBtn.onclick = () => {
+  if (XR.session) return XR.session.end();
+  navigator.xr.requestSession('immersive-vr').then(startXR, e => { console.warn(e); vrBtn.textContent = 'VR failed'; });
+};
+
+// in-world control panel (a canvas texture on a plane)
+const PW = 1024, PH = 500, pcv = document.createElement('canvas'); pcv.width = PW; pcv.height = PH;
+const ptex = new THREE.CanvasTexture(pcv); ptex.colorSpace = THREE.SRGBColorSpace;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(.5, .5 * PH / PW), new THREE.MeshBasicMaterial({ map: ptex, alphaTest: .5 }));
+panel.visible = false; sc.add(panel);
+const flip = (id, ev) => { const el = $(id); el.checked = !el.checked; el.dispatchEvent(new Event(ev)); };
+const noClouds = () => !CFG.layers || !$('oCld').checked;
+const BTN = [
+  ['Clouds', () => $('oCld').checked, () => flip('oCld', 'input'), () => !CFG.layers],
+  ['3D tops', () => $('o3d').checked, () => flip('o3d', 'input'), noClouds],
+  ['Shadows', () => $('oShd').checked, () => flip('oShd', 'input'), noClouds],
+  ['Stars', () => $('oStars').checked, () => flip('oStars', 'change')],
+  ['Constellations', () => $('oCons').checked, () => flip('oCons', 'change'), () => !$('oStars').checked],
+  ['Lat/lon grid', () => $('oGrid').checked, () => flip('oGrid', 'change')],
+  ['City pin', () => $('oPin').checked, () => flip('oPin', 'change')],
+  ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }],
+  ['Bigger', null, () => setScale(XR.scale * 1.25)],
+  ['Smaller', null, () => setScale(XR.scale / 1.25)],
+  ['Face ' + CFG.label, null, () => { XR.placed = false; }],
+  ['Exit VR', null, () => XR.session && XR.session.end()],
+].map(([text, on, act, dis], i) => ({ text, on, act, dis, x: 24 + (i % 4) * 250, y: 150 + Math.floor(i / 4) * 112, w: 226, h: 96 }));
+function drawPanel() {
+  const g = pcv.getContext('2d'); g.clearRect(0, 0, PW, PH);
+  g.fillStyle = '#08101e'; g.strokeStyle = '#2b4a72'; g.lineWidth = 4;
+  g.beginPath(); g.roundRect(2, 2, PW - 4, PH - 4, 28); g.fill(); g.stroke();
+  g.fillStyle = '#fff'; g.font = '600 38px system-ui,sans-serif'; g.textBaseline = 'middle';
+  g.fillText(document.querySelector('#cap h1').textContent, 28, 54, PW - 56);
+  g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif';
+  g.fillText('Pinch or trigger and move: turn  ·  both hands: resize  ·  quick pinch on a star: its name', 28, 104, PW - 56);
+  g.textAlign = 'center';
+  for (const b of BTN) {
+    const dis = b.dis && b.dis(), on = b.on && b.on(), hov = XR.hover === b && !dis;
+    g.fillStyle = dis ? '#18222f' : on ? (hov ? '#4a8ec8' : '#2f6fa3') : (hov ? '#2a5a88' : '#163a5e');
+    g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 16); g.fill();
+    if (on && !dis) { g.fillStyle = '#9fe0ff'; g.fillRect(b.x + 18, b.y + b.h - 14, b.w - 36, 5); }
+    g.fillStyle = dis ? '#556070' : '#fff'; g.font = '500 30px system-ui,sans-serif';
+    g.fillText(b.text, b.x + b.w / 2, b.y + b.h / 2 - 2, b.w - 16);
+  }
+  g.textAlign = 'left'; ptex.needsUpdate = true;
+}
+const rc = new THREE.Raycaster();
+function panelHit(o, d) {          // -> { b: button or null, dist } when the ray meets the panel, else null
+  if (!panel.visible) return null;
+  rc.set(o, d); const h = rc.intersectObject(panel)[0]; if (!h) return null;
+  const x = h.uv.x * PW, y = (1 - h.uv.y) * PH;
+  return { b: BTN.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance };
+}
+function rayOf(pose, o, d) {
+  const p = pose.transform.position, q = pose.transform.orientation;
+  o.set(p.x, p.y, p.z); d.set(0, 0, -1).applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w)); return o;
+}
+// the point that a grab follows: the hand (grip) if tracked, else a point along the ray at the globe's distance
+function handle(src, frame, ref, d0, out) {
+  const gp = src.gripSpace && frame.getPose(src.gripSpace, ref);
+  if (gp) { const p = gp.transform.position; return out.set(p.x, p.y, p.z); }
+  const rp = frame.getPose(src.targetRaySpace, ref); if (!rp) return null;
+  const o = V(), d = V(); rayOf(rp, o, d); return out.copy(o).addScaledVector(d, d0);
+}
+function setScale(s) {
+  XR.scale = Math.min(3, Math.max(.08, s)); holder.scale.setScalar(XR.scale);
+}
+const ang = v => Math.atan2(-v.z, v.x);   // azimuth that a rotation about +Y adds to
+function place(tf) {               // globe 1 m ahead at eye level, pinned city turned toward the viewer
+  const p = tf.position, q = tf.orientation, head = V(p.x, p.y, p.z);
+  const fwd = V(0, 0, -1).applyQuaternion(new THREE.Quaternion(q.x, q.y, q.z, q.w)); fwd.y = 0;
+  if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1); fwd.normalize();
+  setScale(.35); world.rotation.set(0, 0, 0); XR.spin = false;
+  holder.position.copy(head).addScaledVector(fwd, 1.0); holder.position.y -= .08;
+  const c = P(CFG.lat, CFG.lon, 1), q1 = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), ang(fwd.clone().negate()) - ang(c));
+  const toEye = head.clone().sub(holder.position).normalize();
+  holder.quaternion.setFromUnitVectors(c.clone().applyQuaternion(q1), toEye).multiply(q1);
+  panel.position.copy(head).addScaledVector(fwd, .45); panel.position.y -= .5; panel.lookAt(head);
+  panel.visible = true; drawPanel();
+}
+function startXR(s) {
+  XR.session = s; XR.placed = false; holder.visible = false; hideTip();
+  s.addEventListener('end', endXR);
+  s.addEventListener('selectstart', onSelStart); s.addEventListener('selectend', onSelEnd);
+  s.addEventListener('inputsourceschange', e => { for (const src of e.removed) { XR.drags.delete(src); dropRay(src); } });
+  if (clouds) clouds.geometry = cloudGeoXR || (cloudGeoXR = new THREE.SphereGeometry(1, 384, 192));   // ~150k triangles, not ~1M
+  starMat.uniforms.uPx.value = .5; starMat.uniforms.uK.value = .35;
+  vrBtn.textContent = 'Exit VR';
+  return r.xr.setSession(s);
+}
+function endXR() {
+  XR.session = null; XR.drags.clear(); XR.pinch = null; XR.hover = null;
+  for (const src of [...XR.rays.keys()]) dropRay(src);
+  while (XR.picks.length) dropPick(XR.picks.pop());
+  holder.position.set(0, 0, 0); holder.quaternion.identity(); holder.scale.setScalar(1); holder.visible = true;
+  world.rotation.set(0, 0, 0); panel.visible = false;
+  if (clouds) clouds.geometry = cloudGeo;
+  starMat.uniforms.uPx.value = r.getPixelRatio(); starMat.uniforms.uK.value = 1;
+  vrBtn.textContent = 'Enter VR'; rs(); centreOnCity();
+}
+function onSelStart(e) {
+  const src = e.inputSource, ref = r.xr.getReferenceSpace(), rp = e.frame.getPose(src.targetRaySpace, ref);
+  if (!rp) return;
+  const o = V(), d = V(); rayOf(rp, o, d);
+  const ph = panelHit(o, d);
+  if (ph) {                                    // on the panel: press a button, never turn the globe
+    if (ph.b && !(ph.b.dis && ph.b.dis())) { ph.b.act(); drawPanel(); }
+    XR.drags.set(src, { ui: true }); return;
+  }
+  const d0 = o.distanceTo(holder.position);
+  XR.drags.set(src, { ui: false, t: performance.now(), o, d, d0, prev: handle(src, e.frame, ref, d0, V()), cur: null, moved: 0 });
+}
+function onSelEnd(e) {
+  const g = XR.drags.get(e.inputSource); XR.drags.delete(e.inputSource);
+  if (g && !g.ui && !g.pinched && g.moved < .025 && performance.now() - g.t < 600) pickStarXR(g.o, g.d);
+}
+function makeRay() {
+  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(), V(0, 0, -1)]),
+    new THREE.LineBasicMaterial({ color: 0x9cc3ff, transparent: true, opacity: .7, depthWrite: false }));
+  l.renderOrder = 11; sc.add(l); return l;
+}
+function dropRay(src) { const l = XR.rays.get(src); if (l) { sc.remove(l); l.geometry.dispose(); XR.rays.delete(src); } }
+
+// star picking along a ray (world space): the visible star closest in angle, brighter stars favoured
+function pickStarXR(o, d) {
+  if (!sky.visible || !starPos) return;
+  world.updateMatrixWorld(); const inv = world.matrixWorld.clone().invert();
+  const lo = o.clone().applyMatrix4(inv), ld = d.clone().transformDirection(inv), lim = Math.cos(3 * D), cdist = lo.length();
+  let best = -1, bs = 1e9;
+  for (let i = 0, n = SKY.stars.length; i < n; i++) {
+    starPoint(i, pv); sv.copy(pv).sub(lo); const dist = sv.length(), c = sv.dot(ld) / dist;
+    if (c < lim || behindEarth(pv, lo)) continue;
+    const score = Math.acos(Math.min(1, c)) / D - (6 - SKY.stars[i][2]) * .15 + (dist > cdist ? 1 : 0);
+    if (score < bs) { bs = score; best = i; }
+  }
+  if (best < 0) return;
+  const [, , mag, , name, des] = SKY.stars[best], p = starPoint(best, V());
+  const txt = (name || des || 'star') + (name && des ? ' (' + des + ')' : '') + '  ·  mag ' + mag.toFixed(1).replace('-', '−');
+  const sp = label(txt, p.clone().multiplyScalar(1.004), { size: .1, color: '#ffe9a8', group: sky, fade: false, bold: true, anchor: [-.06, .5] });
+  sp.renderOrder = 7;
+  const rg = new THREE.Mesh(ring.geometry, ring.material.clone()); rg.material.opacity = 1; rg.scale.setScalar(1.4);
+  rg.position.copy(p); rg.renderOrder = 7; sky.add(rg);
+  XR.picks.push({ sp, rg, t: performance.now() });
+  if (XR.picks.length > 6) dropPick(XR.picks.shift());
+}
+function dropPick(k) { sky.remove(k.sp); k.sp.material.map.dispose(); k.sp.material.dispose(); sky.remove(k.rg); k.rg.material.dispose(); }
+
+const o1 = V(), d1 = V(), eye = V(), dl = V(), axis = V(), qd = new THREE.Quaternion();
+function xrFrame(frame, dt) {
+  const ref = r.xr.getReferenceSpace(), vp = frame.getViewerPose(ref); if (!vp) return;
+  if (!XR.placed) { place(vp.transform); XR.placed = true; holder.visible = true; }
+  const ep = vp.transform.position; eye.set(ep.x, ep.y, ep.z);
+  // controller rays (Quest): show where they point, highlight panel buttons, thumbsticks
+  let hov = null;
+  for (const src of XR.session.inputSources) {
+    if (src.targetRayMode !== 'tracked-pointer') continue;
+    const rp = frame.getPose(src.targetRaySpace, ref), l = XR.rays.get(src) || (XR.rays.set(src, makeRay()), XR.rays.get(src));
+    l.visible = !!rp; if (!rp) continue;
+    rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph && ph.b) hov = ph.b;
+    const q = rp.transform.orientation; l.position.copy(o1); l.quaternion.set(q.x, q.y, q.z, q.w); l.scale.set(1, 1, ph ? ph.dist : 1.5);
+    const gp = src.gamepad;
+    if (gp && gp.axes.length >= 4) {
+      const ax = gp.axes[2], ay = gp.axes[3];
+      if (Math.abs(ay) > .25) setScale(XR.scale * Math.exp(-ay * dt * 1.2));
+      if (Math.abs(ax) > .25) world.rotation.y += ax * dt * 1.5;
+    }
+  }
+  if (hov !== XR.hover) { XR.hover = hov; drawPanel(); }
+  // grabs: one hand turns the globe as if holding its surface; two hands resize it
+  const act = [];
+  for (const [src, g] of XR.drags) if (!g.ui) { g.cur = handle(src, frame, ref, g.d0, g.cur || V()); if (g.cur) act.push(g); }
+  if (act.length >= 2) {
+    const dist = Math.max(act[0].cur.distanceTo(act[1].cur), .01);
+    if (!XR.pinch) XR.pinch = { d: dist, s: XR.scale }; else setScale(XR.pinch.s * dist / XR.pinch.d);
+    act[0].pinched = act[1].pinched = true;
+  } else XR.pinch = null;
+  for (const g of act) {
+    if (g.prev) {
+      dl.copy(g.cur).sub(g.prev); g.moved += dl.length();
+      if (act.length === 1 && !g.pinched) {
+        axis.copy(eye).sub(holder.position).normalize().cross(dl); const len = axis.length();
+        if (len > 1e-7) { qd.setFromAxisAngle(axis.divideScalar(len), Math.min(.5, len * 1.6 / XR.scale)); holder.quaternion.premultiply(qd); }
+      }
+    }
+    g.prev = (g.prev || V()).copy(g.cur);
+  }
+  if (XR.spin) world.rotation.y += dt * .15;
+  // picked-star labels: hold 5 s, fade over 1 s
+  const now = performance.now();
+  for (let k = XR.picks.length - 1; k >= 0; k--) {
+    const pk = XR.picks[k], age = now - pk.t;
+    if (age > 6000) { dropPick(pk); XR.picks.splice(k, 1); continue; }
+    const a = age < 5000 ? 1 : 1 - (age - 5000) / 1000; pk.sp.material.opacity = a; pk.rg.material.opacity = a; pk.rg.lookAt(eye);
+  }
+}
+window.globe = { XR, holder, world, panel, BTN, pickStarXR };   // handle for debugging in the headset's console
+
+const tmp = new THREE.Vector3(), cpos = new THREE.Vector3(), clock = new THREE.Clock();
+r.setAnimationLoop((t, frame) => {
+  const dt = Math.min(clock.getDelta(), .1);
+  if (XR.session && frame) xrFrame(frame, dt);
+  else {
+    ctl.update();
+    if (pending || (ring.visible && ctl.autoRotate)) pickStar();
+    if (tapLabels.length) updateTapLabels();
+    if (ring.visible) ring.lookAt(cam.position);
+  }
+  // star and constellation names fade on the far side of the sky, seen from the viewer (Earth-fixed frame)
+  if (XR.session) r.xr.getCamera().getWorldPosition(cpos); else cpos.copy(cam.position);
+  world.updateMatrixWorld(); world.worldToLocal(cpos); cpos.normalize();
+  for (const s of labels) { tmp.copy(s.position).normalize(); s.material.opacity = Math.max(.12, Math.min(1, (tmp.dot(cpos) + .15) / .5)); }
+  r.render(sc, cam);
+});
 </script>
 <img id="earth" hidden alt="" src="__TEX__"><img id="calpha" hidden alt="" src="__ALPHA__"><img id="cheight" hidden alt="" src="__HEIGHT__">
 </body></html>"""
