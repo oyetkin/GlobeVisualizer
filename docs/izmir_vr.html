@@ -378,14 +378,23 @@ addEventListener('resize', rs); rs(); centreOnCity();
 //   panel below the globe: layers, spin, size, face city, exit   ·   Quest thumbstick: up/down size, left/right spin
 r.xr.enabled = true; r.xr.setReferenceSpaceType('local');
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const XR = { session: null, placed: false, scale: .35, spin: false, drags: new Map(), pinch: null, picks: [], rays: new Map(), hover: null };
+const XR = { session: null, placed: false, scale: .35, spin: false, drags: new Map(), pinch: null, picks: [], rays: new Map(), hands: new Map(), hover: null, askHands: false };
 const cloudGeo = clouds ? clouds.geometry : null; let cloudGeoXR = null;
 const vrBtn = $('vr');
 if (!window.isSecureContext) { vrBtn.hidden = false; vrBtn.disabled = true; vrBtn.textContent = 'VR needs https'; }
-else if (navigator.xr) navigator.xr.isSessionSupported('immersive-vr').then(ok => { vrBtn.hidden = !ok; }, () => {});
+else if (navigator.xr) {
+  navigator.xr.isSessionSupported('immersive-vr').then(ok => { vrBtn.hidden = !ok; }, () => {});
+  // Ask for hand tracking where the browser also offers passthrough AR (Quest: hands get drawn and pinch works).
+  // Safari on Vision Pro offers no immersive-ar and uses look-and-pinch, so it is spared a second permission prompt.
+  // Override with ?hands=1 or ?hands=0.
+  const hq = new URLSearchParams(location.search).get('hands');
+  if (hq === '1' || hq === '0') XR.askHands = hq === '1';
+  else navigator.xr.isSessionSupported('immersive-ar').then(ar => { XR.askHands = ar; }, () => {});
+}
 vrBtn.onclick = () => {
   if (XR.session) return XR.session.end();
-  navigator.xr.requestSession('immersive-vr').then(startXR, e => { console.warn(e); vrBtn.textContent = 'VR failed'; });
+  navigator.xr.requestSession('immersive-vr', XR.askHands ? { optionalFeatures: ['hand-tracking'] } : {})
+    .then(startXR, e => { console.warn(e); vrBtn.textContent = 'VR failed'; });
 };
 
 // in-world control panel (a canvas texture on a plane)
@@ -466,7 +475,7 @@ function startXR(s) {
   XR.session = s; XR.placed = false; holder.visible = false; hideTip();
   s.addEventListener('end', endXR);
   s.addEventListener('selectstart', onSelStart); s.addEventListener('selectend', onSelEnd);
-  s.addEventListener('inputsourceschange', e => { for (const src of e.removed) { XR.drags.delete(src); dropRay(src); } });
+  s.addEventListener('inputsourceschange', e => { for (const src of e.removed) { XR.drags.delete(src); dropRay(src); dropHand(src); } });
   if (clouds) clouds.geometry = cloudGeoXR || (cloudGeoXR = new THREE.SphereGeometry(1, 384, 192));   // ~150k triangles, not ~1M
   starMat.uniforms.uPx.value = .5; starMat.uniforms.uK.value = .35;
   vrBtn.textContent = 'Exit VR';
@@ -475,6 +484,7 @@ function startXR(s) {
 function endXR() {
   XR.session = null; XR.drags.clear(); XR.pinch = null; XR.hover = null;
   for (const src of [...XR.rays.keys()]) dropRay(src);
+  for (const src of [...XR.hands.keys()]) dropHand(src);
   while (XR.picks.length) dropPick(XR.picks.pop());
   holder.position.set(0, 0, 0); holder.quaternion.identity(); holder.scale.setScalar(1); holder.visible = true;
   world.rotation.set(0, 0, 0); panel.visible = false;
@@ -498,12 +508,65 @@ function onSelEnd(e) {
   const g = XR.drags.get(e.inputSource); XR.drags.delete(e.inputSource);
   if (g && !g.ui && !g.pinched && g.moved < .025 && performance.now() - g.t < 600) pickStarXR(g.o, g.d);
 }
-function makeRay() {
+function makeRay() {                 // pointer ray plus a cursor dot where it meets the panel or the globe
   const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(), V(0, 0, -1)]),
     new THREE.LineBasicMaterial({ color: 0x9cc3ff, transparent: true, opacity: .7, depthWrite: false }));
-  l.renderOrder = 11; sc.add(l); return l;
+  l.renderOrder = 11; sc.add(l);
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(1, 24), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .9, depthTest: false }));
+  dot.renderOrder = 12; dot.visible = false; sc.add(dot); l.userData.dot = dot;
+  return l;
 }
-function dropRay(src) { const l = XR.rays.get(src); if (l) { sc.remove(l); l.geometry.dispose(); XR.rays.delete(src); } }
+function dropRay(src) {
+  const l = XR.rays.get(src); if (!l) return;
+  sc.remove(l, l.userData.dot); l.geometry.dispose(); l.userData.dot.geometry.dispose(); XR.rays.delete(src);
+}
+function globeHit(o, d) {             // distance along the ray to the Earth's surface, or 0
+  const R = XR.scale, oc = o.clone().sub(holder.position), b = oc.dot(d), c = oc.lengthSq() - R * R, h = b * b - c;
+  if (h < 0) return 0; const t = -b - Math.sqrt(h); return t > 0 ? t : 0;
+}
+
+// tracked hands (Quest): joints as dots, bones as lines, and a pinch gauge between thumb and index tips
+const JN = 25, BONES = [];
+for (const [s0, n] of [[1, 4], [5, 5], [10, 5], [15, 5], [20, 5]]) { BONES.push(0, s0); for (let k = s0; k < s0 + n - 1; k++) BONES.push(k, k + 1); }
+const jointGeo = new THREE.SphereGeometry(1, 10, 8), jointMat = new THREE.MeshBasicMaterial({ color: 0xd6e6ff, transparent: true, opacity: .9 });
+function makeHand() {
+  const joints = new THREE.InstancedMesh(jointGeo, jointMat, JN); joints.frustumCulled = false;
+  const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BONES.length * 3), 3));
+  const bones = new THREE.LineSegments(bg, new THREE.LineBasicMaterial({ color: 0x9cc3ff, transparent: true, opacity: .75 }));
+  bones.frustumCulled = false;
+  const pinch = new THREE.Mesh(new THREE.RingGeometry(.72, 1, 32),
+    new THREE.MeshBasicMaterial({ color: 0x9cc3ff, transparent: true, opacity: .85, side: THREE.DoubleSide, depthTest: false }));
+  pinch.renderOrder = 12;
+  const g = new THREE.Group(); g.add(joints, bones, pinch); sc.add(g);
+  return { g, joints, bones, pinch, p: Array.from({ length: JN }, () => V()) };
+}
+function dropHand(src) {
+  const h = XR.hands.get(src); if (!h) return;
+  sc.remove(h.g); h.bones.geometry.dispose(); h.pinch.geometry.dispose(); if (h.joints.dispose) h.joints.dispose(); XR.hands.delete(src);
+}
+const mtx = new THREE.Matrix4(), jq = new THREE.Quaternion(), js = V();
+function updateHand(src, frame, ref) {
+  let h = XR.hands.get(src); if (!h) XR.hands.set(src, h = makeHand());
+  let i = 0;
+  for (const space of src.hand.values()) {
+    if (i >= JN) break;
+    const jp = frame.getJointPose(space, ref); if (!jp) break;
+    const t = jp.transform; h.p[i].set(t.position.x, t.position.y, t.position.z);
+    jq.set(t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w); js.setScalar(Math.min(.009, Math.max(.0035, (jp.radius || .008) * .6)));
+    h.joints.setMatrixAt(i, mtx.compose(h.p[i], jq, js)); i++;
+  }
+  h.g.visible = i === JN; if (!h.g.visible) return;
+  h.joints.instanceMatrix.needsUpdate = true;
+  const a = h.bones.geometry.attributes.position;
+  for (let k = 0; k < BONES.length; k++) { const q = h.p[BONES[k]]; a.setXYZ(k, q.x, q.y, q.z); }
+  a.needsUpdate = true;
+  // the ring sits between thumb tip and index tip and shrinks as they close; it turns gold while the pinch is held
+  const gap = h.p[4].distanceTo(h.p[9]), held = XR.drags.has(src);
+  h.pinch.visible = held || gap < .07;
+  h.pinch.position.copy(h.p[4]).add(h.p[9]).multiplyScalar(.5); h.pinch.lookAt(eye);
+  h.pinch.scale.setScalar(held ? .007 : Math.max(.009, gap * .55));
+  h.pinch.material.color.setHex(held ? 0xffd27a : 0x9cc3ff);
+}
 
 // star picking along a ray (world space): the visible star closest in angle, brighter stars favoured
 function pickStarXR(o, d) {
@@ -534,14 +597,21 @@ function xrFrame(frame, dt) {
   const ref = r.xr.getReferenceSpace(), vp = frame.getViewerPose(ref); if (!vp) return;
   if (!XR.placed) { place(vp.transform); XR.placed = true; holder.visible = true; }
   const ep = vp.transform.position; eye.set(ep.x, ep.y, ep.z);
-  // controller rays (Quest): show where they point, highlight panel buttons, thumbsticks
+  // controller and hand rays (Quest): show where they point, highlight panel buttons, thumbsticks, draw hands
   let hov = null;
   for (const src of XR.session.inputSources) {
     if (src.targetRayMode !== 'tracked-pointer') continue;
     const rp = frame.getPose(src.targetRaySpace, ref), l = XR.rays.get(src) || (XR.rays.set(src, makeRay()), XR.rays.get(src));
-    l.visible = !!rp; if (!rp) continue;
+    if (src.hand) updateHand(src, frame, ref);
+    l.visible = !!rp; l.userData.dot.visible = false; if (!rp) continue;
     rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph && ph.b) hov = ph.b;
-    const q = rp.transform.orientation; l.position.copy(o1); l.quaternion.set(q.x, q.y, q.z, q.w); l.scale.set(1, 1, ph ? ph.dist : 1.5);
+    const hit = ph ? ph.dist : globeHit(o1, d1);
+    const q = rp.transform.orientation; l.position.copy(o1); l.quaternion.set(q.x, q.y, q.z, q.w); l.scale.set(1, 1, hit || 1.5);
+    if (hit) {
+      const dot = l.userData.dot; dot.visible = true; dot.position.copy(o1).addScaledVector(d1, hit - .002);
+      dot.lookAt(eye); dot.scale.setScalar(Math.max(.003, hit * .007));
+      dot.material.color.setHex(XR.drags.has(src) ? 0xffd27a : 0xffffff);
+    }
     const gp = src.gamepad;
     if (gp && gp.axes.length >= 4) {
       const ax = gp.axes[2], ay = gp.axes[3];
