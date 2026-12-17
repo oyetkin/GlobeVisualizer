@@ -29,7 +29,7 @@ def main():
     ap.add_argument("--cert", required=True)
     ap.add_argument("--key", required=True)
     ap.add_argument("--ip", default="localhost", help="address to print in the headset URL")
-    ap.add_argument("--page", default="izmir_vr.html")
+    ap.add_argument("--page", default="izmir.html")
     a = ap.parse_args()
 
     srv = http.server.ThreadingHTTPServer(("0.0.0.0", a.port), functools.partial(Handler, directory=a.root))

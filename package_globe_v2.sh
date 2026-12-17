@@ -253,7 +253,7 @@ body.explore #c{cursor:crosshair}
 <canvas id="c"></canvas><div id="load">loading…</div><div id="tip" hidden></div>
 <div id="cap"><h1>__TITLE__</h1><div>__SUB__</div><small><span id="exnote"></span>Star map seen from outside the celestial sphere, so constellations appear mirror-reversed. Star data: d3-celestial.</small></div>
 <div id="ui">
-  <div id="btns"><button id="vr" hidden>Enter VR</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
+  <div id="btns"><button id="vr" disabled title="Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR">VR: use a headset</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
   <div id="opts">
     <label><input type="checkbox" id="oStars"> Star map</label>
     <label><input type="checkbox" id="oCons" checked> Constellations</label>
@@ -598,9 +598,17 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const XR = { session: null, placed: false, scale: .35, spin: false, drags: new Map(), pinch: null, picks: [], rays: new Map(), hands: new Map(), hover: null, askHands: true, handRays: true };
 const cloudGeo = clouds ? clouds.geometry : null; let cloudGeoXR = null;
 const vrBtn = $('vr');
-if (!window.isSecureContext) { vrBtn.hidden = false; vrBtn.disabled = true; vrBtn.textContent = 'VR needs https'; }
-else if (navigator.xr) {
-  navigator.xr.isSessionSupported('immersive-vr').then(ok => { vrBtn.hidden = !ok; }, () => {});
+// The button is always shown: enabled as 'Enter VR' where immersive VR is available, otherwise greyed out with
+// the reason (hover for details). Desktop browsers without a headset get 'VR: use a headset'.
+const vrOff = (text, tip) => { vrBtn.disabled = true; vrBtn.textContent = text; vrBtn.title = tip; };
+const vrHeadset = () => vrOff('VR: use a headset', 'Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR');
+if (!window.isSecureContext) vrOff('VR needs https', 'Browsers allow VR only on https pages or on localhost');
+else if (!navigator.xr) vrHeadset();
+else {
+  navigator.xr.isSessionSupported('immersive-vr').then(ok => {
+    if (!ok) return vrHeadset();
+    vrBtn.disabled = false; vrBtn.textContent = 'Enter VR'; vrBtn.title = '';
+  }, vrHeadset);
   // Hand tracking is requested on every headset so the hands can be drawn (?hands=0 turns it off).
   // Pointing rays from the hands are drawn only where hands point to select (Quest). Safari on Vision Pro
   // selects where you look, so a hand ray there would point elsewhere; it offers no immersive-ar, which

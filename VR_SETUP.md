@@ -1,7 +1,9 @@
 # Running the globe in VR
 
-The page `docs/izmir_vr.html` (and any globe built with `package_globe_v2.sh`) has an **Enter VR** button in
-Meta Quest Browser and in Safari on Apple Vision Pro. Browsers only allow VR on secure pages: **https**, or
+The page `docs/izmir.html` (and any globe built with `package_globe_v2.sh`) has an **Enter VR** button in
+Meta Quest Browser and in Safari on Apple Vision Pro. On the web it is
+[oyetkin.github.io/GlobeVisualizer/docs/izmir.html](https://oyetkin.github.io/GlobeVisualizer/docs/izmir.html):
+open that in the headset, no setup needed. In a desktop browser the button is greyed out ("VR: use a headset"). Browsers only allow VR on secure pages: **https**, or
 **localhost**. `start_vr.sh` serves the pages either way. It needs only `python3` and `openssl` (both come
 with macOS), installs nothing, and the only files it writes are a self-signed certificate in `.vr/`.
 
@@ -14,7 +16,7 @@ cd GlobeVisualizer
 
 1. The first time, macOS asks whether Python may accept incoming network connections: **Allow**.
 2. Put the headset on the same Wi-Fi as the Mac and open the address the script prints, e.g.
-   `https://192.168.1.27:8443/izmir_vr.html`
+   `https://192.168.1.27:8443/izmir.html`
 3. Accept the certificate warning once (Quest Browser: *Advanced → Proceed*; Safari on Vision Pro:
    *Show Details → visit this website*). It appears because the certificate is self-signed.
 4. Wait for the globe (8.7 MB), then press **Enter VR**.
@@ -43,7 +45,7 @@ Then:
 ./start_vr.sh --usb
 ```
 
-and open `http://localhost:8000/izmir_vr.html` in Quest Browser.
+and open `http://localhost:8000/izmir.html` in Quest Browser.
 
 Debugging (either route): Chrome on the Mac → `chrome://inspect/#devices` lists Quest Browser tabs when the
 Quest is connected by USB. In the page's console, `globe` gives access to the VR state.

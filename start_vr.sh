@@ -4,14 +4,14 @@
 #   ./start_vr.sh                  Wi-Fi (default): https on this Mac's network address, port 8443.
 #                                  Works for Quest Browser and Safari on Vision Pro on the same network.
 #   ./start_vr.sh --usb            USB: http on localhost:8000 plus `adb reverse` (Quest in developer mode).
-#   options: --port N   --page FILE (in docs/, default izmir_vr.html)   --ip ADDR (override the address)
+#   options: --port N   --page FILE (in docs/, default izmir.html)   --ip ADDR (override the address)
 #
 # Needs only python3 and openssl, which macOS has. Nothing is installed; the only files it writes are
 # the self-signed certificate in ./.vr/ next to this script.
 set -euo pipefail
 cd "$(dirname "$0")"
 HERE=$(pwd); STATE="$HERE/.vr"; DOCS="$HERE/docs"
-MODE=wifi; PORT=; PAGE=izmir_vr.html; IP=
+MODE=wifi; PORT=; PAGE=izmir.html; IP=
 while [ $# -gt 0 ]; do
   case "$1" in
     --usb)  MODE=usb ;;

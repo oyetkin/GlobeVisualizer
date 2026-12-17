@@ -10,6 +10,8 @@ real sun position, a star map placed for that instant, and a pin on the city you
 **[▶ Open the interactive globe](https://oyetkin.github.io/GlobeVisualizer/docs/izmir.html)**: spin it, zoom in on the
 3D clouds, hover the stars. It's the file the example below produces, at 4096 px (8.6 MB, so give it a few
 seconds to load). [`docs/izmir.html`](docs/izmir.html) is the same file; download it to open it offline.
+Opened in Meta Quest Browser or in Safari on Apple Vision Pro, the same page has an **Enter VR** button
+(see [In VR](#in-vr-proof-of-concept)).
 
 ## Example: İzmir, Turkey, 24 July 2024
 
