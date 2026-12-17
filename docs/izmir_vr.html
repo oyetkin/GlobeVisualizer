@@ -378,18 +378,18 @@ addEventListener('resize', rs); rs(); centreOnCity();
 //   panel below the globe: layers, spin, size, face city, exit   ·   Quest thumbstick: up/down size, left/right spin
 r.xr.enabled = true; r.xr.setReferenceSpaceType('local');
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const XR = { session: null, placed: false, scale: .35, spin: false, drags: new Map(), pinch: null, picks: [], rays: new Map(), hands: new Map(), hover: null, askHands: false };
+const XR = { session: null, placed: false, scale: .35, spin: false, drags: new Map(), pinch: null, picks: [], rays: new Map(), hands: new Map(), hover: null, askHands: true, handRays: true };
 const cloudGeo = clouds ? clouds.geometry : null; let cloudGeoXR = null;
 const vrBtn = $('vr');
 if (!window.isSecureContext) { vrBtn.hidden = false; vrBtn.disabled = true; vrBtn.textContent = 'VR needs https'; }
 else if (navigator.xr) {
   navigator.xr.isSessionSupported('immersive-vr').then(ok => { vrBtn.hidden = !ok; }, () => {});
-  // Ask for hand tracking where the browser also offers passthrough AR (Quest: hands get drawn and pinch works).
-  // Safari on Vision Pro offers no immersive-ar and uses look-and-pinch, so it is spared a second permission prompt.
-  // Override with ?hands=1 or ?hands=0.
-  const hq = new URLSearchParams(location.search).get('hands');
-  if (hq === '1' || hq === '0') XR.askHands = hq === '1';
-  else navigator.xr.isSessionSupported('immersive-ar').then(ar => { XR.askHands = ar; }, () => {});
+  // Hand tracking is requested on every headset so the hands can be drawn (?hands=0 turns it off).
+  // Pointing rays from the hands are drawn only where hands point to select (Quest). Safari on Vision Pro
+  // selects where you look, so a hand ray there would point elsewhere; it offers no immersive-ar, which
+  // tells the two apart before the first pinch (a gaze 'transient-pointer' input also switches rays off).
+  if (new URLSearchParams(location.search).get('hands') === '0') XR.askHands = false;
+  navigator.xr.isSessionSupported('immersive-ar').then(ar => { XR.handRays = ar; }, () => {});
 }
 vrBtn.onclick = () => {
   if (XR.session) return XR.session.end();
@@ -494,6 +494,7 @@ function endXR() {
 }
 function onSelStart(e) {
   const src = e.inputSource, ref = r.xr.getReferenceSpace(), rp = e.frame.getPose(src.targetRaySpace, ref);
+  if (src.targetRayMode === 'transient-pointer') XR.handRays = false;    // look-and-pinch device
   if (!rp) return;
   const o = V(), d = V(); rayOf(rp, o, d);
   const ph = panelHit(o, d);
@@ -603,7 +604,7 @@ function xrFrame(frame, dt) {
     if (src.targetRayMode !== 'tracked-pointer') continue;
     const rp = frame.getPose(src.targetRaySpace, ref), l = XR.rays.get(src) || (XR.rays.set(src, makeRay()), XR.rays.get(src));
     if (src.hand) updateHand(src, frame, ref);
-    l.visible = !!rp; l.userData.dot.visible = false; if (!rp) continue;
+    l.visible = !!rp && (XR.handRays || !src.hand); l.userData.dot.visible = false; if (!l.visible) continue;
     rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph && ph.b) hov = ph.b;
     const hit = ph ? ph.dist : globeHit(o1, d1);
     const q = rp.transform.orientation; l.position.copy(o1); l.quaternion.set(q.x, q.y, q.z, q.w); l.scale.set(1, 1, hit || 1.5);

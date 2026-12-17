@@ -57,5 +57,7 @@ Quest is connected by USB. In the page's console, `globe` gives access to the VR
 | Name a star | Point and click the trigger | Point and pinch quickly | Look at it and pinch quickly |
 | Layers, spin, size, face the city, exit | Point at the panel and click | Point at the panel and pinch | Look at a button and pinch |
 
-On Quest, your tracked hands are drawn as dots and lines; a ring between thumb and index finger closes as you
-pinch and turns gold while the pinch is held, and a dot marks where your pointing ray meets the panel or the globe.
+Your tracked hands are drawn as dots and lines, and a ring between thumb and index finger closes as you pinch
+and turns gold while the pinch is held (the headset asks once for hand-tracking permission; add `?hands=0` to the
+address to turn this off). On Quest a pointing ray comes from each hand, with a dot where it meets the panel or
+the globe; on Vision Pro there is no hand ray, because a pinch acts on what you look at.
