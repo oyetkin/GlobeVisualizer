@@ -21,6 +21,11 @@
 #   -e, --exag N          3D cloud height exaggeration (default 20; slider in the page)
 #       --flat            ignore the separate cloud layers; use the single combined texture
 #       --cdn             load three.js from cdn.jsdelivr.net instead of embedding it (needs internet to view)
+#       --no-dem          leave out the terrain (elevation) data; by default it is embedded so the page can
+#                         raise the land by its height (Terrain checkbox, off until switched on)
+#       --dem FILE        use this elevation netCDF instead of the default ETOPO1 10' grid (downloaded once
+#                         from GitHub into cache/ next to this script, or $GLOBE_CACHE)
+#       --terrain-on      start the page with terrain shown
 #   -t, --title TEXT      caption title   (default from the YYYYMMDDTHHMMZ stamp in the name)
 #   -s, --sub TEXT        caption subtitle
 #   -w, --width N         downscale texture to N px wide before embedding (e.g. 4096 for email)
@@ -34,7 +39,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENDOR="$HERE/vendor"; THREE_VER=0.160.0; CEL_VER=0.7.35
-TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0
+TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0
 BUILD=(); DOBUILD=0
 
 while [[ $# -gt 0 ]]; do
@@ -48,12 +53,15 @@ while [[ $# -gt 0 ]]; do
     -e|--exag) EXAG="$2"; shift 2;;
     --flat) FLAT=1; shift;;
     --cdn) CDN=1; shift;;
+    --no-dem) DEM=none; shift;;
+    --dem) DEM="$2"; shift 2;;
+    --terrain-on) TERRAIN_ON=1; shift;;
     -t|--title) TITLE="$2"; shift 2;;
     -s|--sub) SUB="$2"; shift 2;;
     -w|--width) WIDTH="$2"; shift 2;;
     -q|--quality) QUALITY="$2"; shift 2;;
     -b|--build) shift; DOBUILD=1; BUILD=("$@"); break;;
-    -h|--help) sed -n '2,37p' "$0"; exit 0;;
+    -h|--help) sed -n '2,42p' "$0"; exit 0;;
     *) TEX="$1"; shift;;
   esac
 done
@@ -114,7 +122,7 @@ fi
 
 STAMP=$(basename "$TEX" | grep -oE '[0-9]{8}T[0-9]{4}Z' || true)
 
-GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
+GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
 import base64, datetime as dt, html, io, json, os, re, sys, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 tex, out, vendor, stamp, title, sub, width, quality, city, pin, star_r, stars_on, tz_name, exag, flat, cdn = sys.argv[1:17]
@@ -178,6 +186,64 @@ else:
     raw = jpeg_bytes(tex)
     alpha_raw = height_raw = None
 
+# ---------------------------------------------------------------- terrain (DEM)
+# Default: ETOPO1 ice-surface topography at 10 arc-minutes (NOAA, public domain), as published by Fatiando a Terra
+# (CC-BY 4.0) on GitHub; downloaded once into cache/ (or $GLOBE_CACHE) and checked against its published SHA-256.
+DEM_URL = "https://github.com/fatiando-data/earth-topography-10arcmin/releases/download/v1/earth-topography-10arcmin.nc"
+DEM_SHA256 = "e45628a3f559ec600a4003587a2b575402d22986651ee48806930aa909af4cf6"
+DEM_CREDIT = "Terrain: ETOPO1 (NOAA), 10′ grid by Fatiando a Terra (CC-BY 4.0)."
+dem_opt, dem_b64, dem_cfg, dem_credit = os.environ.get("GLOBE_DEM", "auto"), "", None, ""
+if dem_opt != "none" and not layers:
+    print(">> terrain needs the separate cloud layers (not a --flat or older build) - leaving it out")
+elif dem_opt != "none":
+    import hashlib, zlib
+    try:
+        import numpy as np, h5py
+    except ImportError:
+        sys.exit("the terrain data needs numpy and h5py (python3 -m pip install numpy h5py), or pass --no-dem")
+    if dem_opt == "auto":
+        dem_path = Path(os.environ.get("GLOBE_CACHE") or Path(os.environ["GLOBE_KIT"]) / "cache") / "earth-topography-10arcmin.nc"
+        if not dem_path.exists():
+            print(f">> fetching terrain data (2.7 MB): {DEM_URL}")
+            dem_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                data = urllib.request.urlopen(DEM_URL, timeout=120).read()
+            except Exception as e:
+                sys.exit(f"could not download the terrain data ({e}); pass --no-dem to build without it")
+            if hashlib.sha256(data).hexdigest() != DEM_SHA256:
+                sys.exit("the downloaded terrain data has the wrong checksum; pass --no-dem to build without it")
+            tmp = dem_path.with_suffix(f".tmp{os.getpid()}"); tmp.write_bytes(data); os.replace(tmp, dem_path)
+        dem_credit = DEM_CREDIT
+    else:
+        dem_path = Path(dem_opt)
+        if not dem_path.exists():
+            sys.exit(f"--dem file not found: {dem_path}")
+        dem_credit = f"Terrain: {dem_path.name}."
+    with h5py.File(dem_path, "r") as f:
+        pick = lambda *names: next(f[n] for n in names if n in f)
+        zv = pick("topography", "z", "elevation", "height", "Band1")
+        z = zv[:].astype(np.float32)
+        fill = zv.attrs.get("_FillValue")
+        if fill is not None: z[z == np.asarray(fill).ravel()[0]] = np.nan
+        la = pick("latitude", "lat", "y")[:].astype(np.float64); lo = pick("longitude", "lon", "x")[:].astype(np.float64)
+    if la[0] > la[-1]: la, z = la[::-1], z[::-1]
+    if abs((lo[-1] - lo[0]) - 360) < 1e-6 * 360 or abs(lo[-1] - lo[0] - 360) < abs(lo[1] - lo[0]) / 2:
+        lo, z = lo[:-1], z[:, :-1]                                        # drop the repeated 180° column
+    z = np.nan_to_num(np.clip(z, 0, None))                                # land and ice surface; sea level for oceans
+    W, H = 2048, 1024                                                     # cell centres; row 0 = south (texture v = 0)
+    lats = -90 + (np.arange(H) + .5) * 180 / H; lons = -180 + (np.arange(W) + .5) * 360 / W
+    fy = np.clip((lats - la[0]) / (la[1] - la[0]), 0, len(la) - 1.000001)
+    fx = ((lons - lo[0]) % 360) / (lo[1] - lo[0])
+    y0 = np.floor(fy).astype(int); ty = (fy - y0)[:, None]
+    x0 = np.floor(fx).astype(int); tx = (fx - x0)[None, :]
+    nx = z.shape[1]; xa, xb = x0 % nx, (x0 + 1) % nx
+    r0, r1 = z[y0], z[np.minimum(y0 + 1, len(la) - 1)]
+    g = (r0[:, xa] * (1 - tx) + r0[:, xb] * tx) * (1 - ty) + (r1[:, xa] * (1 - tx) + r1[:, xb] * tx) * ty
+    u16 = np.round(g).clip(0, 65535).astype("<u2")
+    dem_b64 = base64.b64encode(zlib.compress(u16.tobytes(), 9)).decode()
+    dem_cfg = {"w": W, "h": H, "max": max(1, int(u16.max()))}
+    print(f">> terrain: {W}x{H}, highest {dem_cfg['max']} m, {len(dem_b64) / 1e6:.1f} MB embedded ({dem_path.name})")
+
 iso = None
 tz = tz_name or city_tz
 if not tz:
@@ -210,7 +276,8 @@ if not out:
 
 cfg = {"iso": iso, "lat": lat, "lon": lon, "label": label, "starR": float(star_r), "starsOn": stars_on == "1",
        "layers": bool(layers), "exag": float(exag),
-       "sun": lmeta["sun"] if layers else None, "zmax": lmeta.get("height_max_m", 20000) if layers else 20000}
+       "sun": lmeta["sun"] if layers else None, "zmax": lmeta.get("height_max_m", 20000) if layers else 20000,
+       "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1"}
 sky = (vendor / "sky.json").read_text(encoding="utf-8")
 js = lambda p: "data:text/javascript;base64," + base64.b64encode(p.read_bytes()).decode()
 safe = lambda s: s.replace("</", "<\\/")
@@ -251,7 +318,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offse
 body.explore #c{cursor:crosshair}
 </style></head><body>
 <canvas id="c"></canvas><div id="load">loading…</div><div id="tip" hidden></div>
-<div id="cap"><h1>__TITLE__</h1><div>__SUB__</div><small><span id="exnote"></span>Star map seen from outside the celestial sphere, so constellations appear mirror-reversed. Star data: d3-celestial.</small></div>
+<div id="cap"><h1>__TITLE__</h1><div>__SUB__</div><small><span id="exnote"></span>Star map seen from outside the celestial sphere, so constellations appear mirror-reversed. Star data: d3-celestial. __DEMCREDIT__</small></div>
 <div id="ui">
   <div id="btns"><button id="vr" disabled title="Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR">VR: use a headset</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
   <div id="opts">
@@ -264,12 +331,14 @@ body.explore #c{cursor:crosshair}
       <label><input type="checkbox" id="oCld" checked> Clouds</label>
       <label><input type="checkbox" id="o3d" checked> 3D cloud tops</label>
       <label><input type="checkbox" id="oShd" checked> Cloud shadows</label>
+      <label><input type="checkbox" id="oTer" disabled> Terrain (relief)</label>
       <label class="rng" for="oExag">Height × <output id="exv"></output><input type="range" id="oExag" min="1" max="60" step="1"></label>
     </div>
   </div>
 </div>
 <script id="cfg" type="application/json">__CFG__</script>
 <script id="sky" type="application/json">__SKY__</script>
+<script id="dem" type="application/octet-stream">__DEM__</script>
 <script type="importmap">{"imports":{"three":"__THREE__","orbit":"__ORBIT__"}}</script>
 <script type="module">
 import * as THREE from 'three'; import { OrbitControls } from 'orbit';
@@ -298,7 +367,9 @@ function centreOnCity() { cam.position.copy(P(CFG.lat, CFG.lon, fitDistance()));
 const TL = new THREE.TextureLoader();
 const tex = TL.load($('earth').src, () => $('load').remove());
 tex.anisotropy = r.capabilities.getMaxAnisotropy();
-let clouds = null, U = null;
+let clouds = null, U = null, earthMesh = null, inXR = false, demU16 = null;
+const earthGeo = new THREE.SphereGeometry(1, 256, 128);
+let earthGeoT = null, earthGeoTX = null, cloudGeo = null, cloudGeoXR = null;
 if (CFG.layers) {
   // textures are used as stored (sRGB values in, sRGB values out), so no colour-space conversion
   tex.colorSpace = THREE.NoColorSpace;
@@ -306,27 +377,43 @@ if (CFG.layers) {
   const hT = TL.load($('cheight').src); hT.generateMipmaps = false; hT.minFilter = THREE.LinearFilter;
   for (const t of [tex, aT, hT]) t.wrapS = THREE.RepeatWrapping;
   const sun = P(CFG.sun[0], CFG.sun[1], 1).normalize();
+  const dem0 = new THREE.DataTexture(new Uint16Array([0]), 1, 1, THREE.RedFormat, THREE.HalfFloatType); dem0.needsUpdate = true;
   U = { uGround: { value: tex }, uAlpha: { value: aT }, uHeight: { value: hT }, uSun: { value: sun },
-        uExag: { value: CFG.exag }, uZmax: { value: CFG.zmax / 6371000 }, uShadow: { value: 1 }, uClouds: { value: 1 } };
+        uExag: { value: CFG.exag }, uZmax: { value: CFG.zmax / 6371000 }, uShadow: { value: 1 }, uClouds: { value: 1 },
+        // terrain: DEM normalised 0..1 over 0..dem.max metres; uTerr = exaggeration while terrain is shown, else 0
+        uDem: { value: dem0 }, uTerr: { value: 0 }, uDemK: { value: CFG.dem ? CFG.dem.max / 6371000 : 0 } };
   const UV = 'vec2 toUv(vec3 p){return vec2(atan(-p.z,p.x)/6.2831853+.5, asin(clamp(p.y,-1.,1.))/3.1415927+.5);}';
-  world.add(new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), new THREE.ShaderMaterial({ uniforms: U,
-    vertexShader: 'varying vec2 vUv;varying vec3 vP;void main(){vUv=uv;vP=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-    fragmentShader: `uniform sampler2D uGround,uAlpha,uHeight;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
-      varying vec2 vUv;varying vec3 vP;${UV}
+  // ground height above sea level in Earth radii, exaggerated exactly like the cloud tops
+  const TER = 'uniform sampler2D uDem;uniform float uTerr,uDemK;float T(vec2 t){return textureLod(uDem,t,0.).r*uDemK*uTerr;}';
+  earthMesh = new THREE.Mesh(earthGeo, new THREE.ShaderMaterial({ uniforms: U,
+    vertexShader: `${TER}varying vec2 vUv;varying vec3 vP,vT;
+      void main(){vUv=uv;vP=normalize(position);vT=vP;float h=0.;
+        if(uTerr>0.){h=T(uv);                                  // displaced surface and its normal (for hill shading)
+          vec2 px=1./vec2(textureSize(uDem,0));float cl=max(sqrt(1.-vP.y*vP.y),.05);
+          float he=(T(uv+vec2(px.x,0.))-T(uv-vec2(px.x,0.)))/(2.*px.x*6.2831853*cl);
+          float hn=(T(uv+vec2(0.,px.y))-T(uv-vec2(0.,px.y)))/(2.*px.y*3.1415927);
+          vec3 e=normalize(vec3(vP.z,0.,-vP.x)+1e-6),nn=cross(vP,e);vT=normalize(vP-he*e-hn*nn);}
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(vP*(1.+h),1.);}`,
+    fragmentShader: `${TER}uniform sampler2D uGround,uAlpha,uHeight;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
+      varying vec2 vUv;varying vec3 vP,vT;${UV}
       void main(){
         vec3 g=texture2D(uGround,vUv).rgb; float cs=dot(vP,uSun);
+        if(uTerr>0.){float rel=clamp(1.+2.*(dot(normalize(vT),uSun)-cs),.45,1.4);g*=mix(1.,rel,smoothstep(0.,.2,cs));}
         if(uShadow>.5&&uClouds>.5&&cs>.02){                 // shadow of the cloud that sits sunward of this point
           vec3 sh=normalize(uSun-cs*vP); float tz=min(sqrt(1.-cs*cs)/cs,4.);
-          float h=textureLod(uHeight,vUv,0.).r*uZmax*max(uExag,1.);
+          float h=max(textureLod(uHeight,vUv,0.).r*uZmax*max(uExag,1.)-T(vUv),0.);   // cloud height above the ground
           float a=textureLod(uAlpha,toUv(normalize(vP+sh*h*tz)),1.).r;
           g*=1.-.55*a*smoothstep(.02,.15,cs);
         }
         gl_FragColor=vec4(g,1.);
-      }` })));
-  clouds = new THREE.Mesh(new THREE.SphereGeometry(1, 1024, 512), new THREE.ShaderMaterial({ uniforms: U,
+      }` }));
+  world.add(earthMesh);
+  cloudGeo = new THREE.SphereGeometry(1, 1024, 512);
+  clouds = new THREE.Mesh(cloudGeo, new THREE.ShaderMaterial({ uniforms: U,
     transparent: true, depthWrite: false,
-    vertexShader: `uniform sampler2D uHeight;uniform float uExag,uZmax;varying vec2 vUv;varying vec3 vN,vS;
-      float H(vec2 t){return textureLod(uHeight,t,0.).r*uZmax*uExag;}
+    vertexShader: `${TER}uniform sampler2D uHeight;uniform float uExag,uZmax;varying vec2 vUv;varying vec3 vN,vS;
+      // cloud-top height above sea level, never below the ground under it (both exaggerated alike)
+      float H(vec2 t){return max(textureLod(uHeight,t,0.).r*uZmax*uExag,T(t));}
       void main(){vUv=uv;vN=normalize(position);float h=H(uv);
         // smooth surface normal of the displaced shell from height differences east-west and north-south
         vec2 px=1./vec2(textureSize(uHeight,0));float cl=max(sqrt(1.-vN.y*vN.y),.05);
@@ -334,7 +421,8 @@ if (CFG.layers) {
         float hn=(H(uv+vec2(0.,px.y))-H(uv-vec2(0.,px.y)))/(2.*px.y*3.1415927);
         vec3 e=normalize(vec3(vN.z,0.,-vN.x)+1e-6),nn=cross(vN,e);   // east, north
         vS=normalize(vN-he*e-hn*nn);
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(vN*(1.0015+h),1.);}`,
+        float lift=uTerr>0.?.0004:.0015;                  // small gap above the surface; smaller over terrain
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(vN*(1.+lift+h),1.);}`,
     fragmentShader: `uniform sampler2D uAlpha,uHeight;uniform vec3 uSun;varying vec2 vUv;varying vec3 vN,vS;
       void main(){
         float a=texture2D(uAlpha,vUv).r; if(a<.01) discard;
@@ -349,7 +437,22 @@ if (CFG.layers) {
   clouds.renderOrder = 1; world.add(clouds);
 } else {
   tex.colorSpace = THREE.SRGBColorSpace;
-  world.add(new THREE.Mesh(new THREE.SphereGeometry(1, 256, 128), new THREE.MeshBasicMaterial({ map: tex })));
+  world.add(new THREE.Mesh(earthGeo, new THREE.MeshBasicMaterial({ map: tex })));
+}
+function setMeshes() {          // finer Earth mesh only while terrain is shown; lighter meshes in VR
+  if (!clouds) return;
+  const ter = U.uTerr.value > 0;
+  earthMesh.geometry = !ter ? earthGeo
+    : inXR ? (earthGeoTX ||= new THREE.SphereGeometry(1, 384, 192)) : (earthGeoT ||= new THREE.SphereGeometry(1, 768, 384));
+  clouds.geometry = inXR ? (cloudGeoXR ||= new THREE.SphereGeometry(1, 384, 192)) : cloudGeo;   // ~150k triangles, not ~1M
+}
+// ground height (m) at lat/lon from the decoded DEM, bilinear
+function demAt(lat, lon) {
+  if (!demU16) return 0;
+  const W = CFG.dem.w, H = CFG.dem.h, x = (lon + 180) / 360 * W - .5, y = Math.min(H - 1, Math.max(0, (lat + 90) / 180 * H - .5));
+  const x0 = Math.floor(x), y0 = Math.floor(y), y1 = Math.min(H - 1, y0 + 1), fx = x - x0, fy = y - y0;
+  const at = (i, j) => demU16[j * W + ((i % W) + W) % W];
+  return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y1) * (1 - fx) + at(x0 + 1, y1) * fx) * fy;
 }
 const gc = document.createElement('canvas'); gc.width = 2048; gc.height = 1024; { const g = gc.getContext('2d');
   g.strokeStyle = 'rgba(255,210,90,.55)'; g.lineWidth = 1.5;
@@ -456,14 +559,31 @@ pinG.traverse(o => o.renderOrder = 5); sky.traverse(o => o.renderOrder = 3);
 // ---------------- UI
 if (CFG.layers) {
   $('cl').hidden = false; $('oExag').value = CFG.exag; $('exv').textContent = CFG.exag;
+  // one Height × value exaggerates both the cloud tops and the terrain, so clouds and mountains stay in proportion
   const csync = () => {
-    const on = $('oCld').checked, d3 = $('o3d').checked, e = +$('oExag').value;
+    const on = $('oCld').checked, d3 = $('o3d').checked, e = +$('oExag').value, ter = $('oTer').checked && !!demU16;
     clouds.visible = on; U.uClouds.value = on ? 1 : 0; U.uShadow.value = $('oShd').checked ? 1 : 0;
-    U.uExag.value = d3 ? e : 0; $('exv').textContent = e;
-    $('o3d').disabled = $('oShd').disabled = !on; $('oExag').disabled = !(on && d3);
-    $('exnote').textContent = on && d3 ? `Cloud heights exaggerated ×${e}. ` : '';
+    U.uExag.value = d3 ? e : 0; U.uTerr.value = ter ? e : 0; $('exv').textContent = e;
+    $('o3d').disabled = $('oShd').disabled = !on; $('oExag').disabled = !((on && d3) || ter);
+    pinG.position.copy(P(CFG.lat, CFG.lon, ter ? demAt(CFG.lat, CFG.lon) / 6371000 * e : 0));   // pin stands on the ground
+    setMeshes();
+    const what = [on && d3 && 'cloud heights', ter && 'terrain'].filter(Boolean).join(' and ');
+    $('exnote').textContent = what ? `${what[0].toUpperCase() + what.slice(1)} exaggerated ×${e}. ` : '';
+    if (inXR) drawPanel();
   };
-  ['oCld', 'o3d', 'oShd', 'oExag'].forEach(id => $(id).addEventListener('input', csync)); csync();
+  ['oCld', 'o3d', 'oShd', 'oExag', 'oTer'].forEach(id => $(id).addEventListener('input', csync)); csync();
+  // terrain: uint16 metres, zlib-compressed, base64 in the page; decoded once into a half-float texture
+  if (!CFG.dem) $('oTer').closest('label').hidden = true;
+  else (async () => {
+    const s = atob($('dem').textContent.trim()), b = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
+    demU16 = new Uint16Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+    const hf = new Uint16Array(demU16.length), k = 1 / CFG.dem.max;
+    for (let i = 0; i < hf.length; i++) hf[i] = THREE.DataUtils.toHalfFloat(demU16[i] * k);
+    const t = new THREE.DataTexture(hf, CFG.dem.w, CFG.dem.h, THREE.RedFormat, THREE.HalfFloatType);
+    t.wrapS = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
+    U.uDem.value = t; $('oTer').disabled = false; $('oTer').checked = !!CFG.terrainOn; csync();
+  })().catch(e => { console.warn('terrain data could not be decoded', e); $('oTer').closest('label').hidden = true; });
 }
 const sync = () => { document.body.classList.toggle('explore', $('oExp').checked && $('oStars').checked); sky.visible = $('oStars').checked; cons.visible = $('oCons').checked; pinG.visible = $('oPin').checked; grid.visible = $('oGrid').checked;
   $('oCons').disabled = $('oExp').disabled = !$('oStars').checked; if (!$('oExp').checked || !$('oStars').checked) hideTip(); };
@@ -596,7 +716,6 @@ addEventListener('resize', rs); rs(); centreOnCity();
 r.xr.enabled = true; r.xr.setReferenceSpaceType('local');
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const XR = { session: null, placed: false, scale: .35, spin: false, drags: new Map(), pinch: null, picks: [], rays: new Map(), hands: new Map(), hover: null, askHands: true, handRays: true };
-const cloudGeo = clouds ? clouds.geometry : null; let cloudGeoXR = null;
 const vrBtn = $('vr');
 // The button is always shown: enabled as 'Enter VR' where immersive VR is available, otherwise greyed out with
 // the reason (hover for details). Desktop browsers without a headset get 'VR: use a headset'.
@@ -623,34 +742,43 @@ vrBtn.onclick = () => {
 };
 
 // in-world control panel (a canvas texture on a plane)
-const PW = 1024, PH = 500, pcv = document.createElement('canvas'); pcv.width = PW; pcv.height = PH;
+const PW = 1024, PH = 606, pcv = document.createElement('canvas'); pcv.width = PW; pcv.height = PH;
 const ptex = new THREE.CanvasTexture(pcv); ptex.colorSpace = THREE.SRGBColorSpace;
 const panel = new THREE.Mesh(new THREE.PlaneGeometry(.5, .5 * PH / PW), new THREE.MeshBasicMaterial({ map: ptex, alphaTest: .5 }));
 panel.visible = false; sc.add(panel);
 const flip = (id, ev) => { const el = $(id); el.checked = !el.checked; el.dispatchEvent(new Event(ev)); };
 const noClouds = () => !CFG.layers || !$('oCld').checked;
+const cell = (col, row) => ({ x: 24 + col * 250, y: 150 + row * 112, w: 226, h: 96 });
 const BTN = [
-  ['Clouds', () => $('oCld').checked, () => flip('oCld', 'input'), () => !CFG.layers],
-  ['3D tops', () => $('o3d').checked, () => flip('o3d', 'input'), noClouds],
-  ['Shadows', () => $('oShd').checked, () => flip('oShd', 'input'), noClouds],
-  ['Stars', () => $('oStars').checked, () => flip('oStars', 'change')],
-  ['Constellations', () => $('oCons').checked, () => flip('oCons', 'change'), () => !$('oStars').checked],
-  ['Lat/lon grid', () => $('oGrid').checked, () => flip('oGrid', 'change')],
-  ['City pin', () => $('oPin').checked, () => flip('oPin', 'change')],
-  ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }],
-  ['Bigger', null, () => setScale(XR.scale * 1.25)],
-  ['Smaller', null, () => setScale(XR.scale / 1.25)],
-  ['Face ' + CFG.label, null, () => { XR.placed = false; }],
-  ['Exit VR', null, () => XR.session && XR.session.end()],
-].map(([text, on, act, dis], i) => ({ text, on, act, dis, x: 24 + (i % 4) * 250, y: 150 + Math.floor(i / 4) * 112, w: 226, h: 96 }));
+  ['Clouds', () => $('oCld').checked, () => flip('oCld', 'input'), () => !CFG.layers, 0, 0],
+  ['3D tops', () => $('o3d').checked, () => flip('o3d', 'input'), noClouds, 1, 0],
+  ['Shadows', () => $('oShd').checked, () => flip('oShd', 'input'), noClouds, 2, 0],
+  ['Terrain', () => $('oTer').checked, () => flip('oTer', 'input'), () => !CFG.layers || $('oTer').disabled, 3, 0],
+  ['Stars', () => $('oStars').checked, () => flip('oStars', 'change'), null, 0, 1],
+  ['Constellations', () => $('oCons').checked, () => flip('oCons', 'change'), () => !$('oStars').checked, 1, 1],
+  ['Lat/lon grid', () => $('oGrid').checked, () => flip('oGrid', 'change'), null, 2, 1],
+  ['City pin', () => $('oPin').checked, () => flip('oPin', 'change'), null, 3, 1],
+  ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }, null, 0, 3],
+  ['Size −', null, () => setScale(XR.scale / 1.25), null, 1, 3],
+  ['Size +', null, () => setScale(XR.scale * 1.25), null, 2, 3],
+  ['Face ' + CFG.label, null, () => { XR.placed = false; }, null, 3, 3],
+].map(([text, on, act, dis, col, row]) => ({ text, on, act, dis, ...cell(col, row) }));
+BTN.push({ text: 'Exit VR', act: () => XR.session && XR.session.end(), x: PW - 230, y: 22, w: 206, h: 72 });
+// Height × slider (row 3): drag along the track with a pinch or trigger; drives the page's own slider
+const SL = { x: 24, y: 374, w: PW - 48, h: 96, x0: 310, x1: PW - 60, min: 1, max: 60,
+  dis: () => !CFG.layers || $('oExag').disabled, get: () => +$('oExag').value };
+function sliderTo(x) {
+  const t = Math.min(1, Math.max(0, (x - SL.x0) / (SL.x1 - SL.x0))), v = Math.round(SL.min + t * (SL.max - SL.min));
+  if (v !== SL.get()) { $('oExag').value = v; $('oExag').dispatchEvent(new Event('input')); drawPanel(); }
+}
 function drawPanel() {
   const g = pcv.getContext('2d'); g.clearRect(0, 0, PW, PH);
   g.fillStyle = '#08101e'; g.strokeStyle = '#2b4a72'; g.lineWidth = 4;
   g.beginPath(); g.roundRect(2, 2, PW - 4, PH - 4, 28); g.fill(); g.stroke();
   g.fillStyle = '#fff'; g.font = '600 38px system-ui,sans-serif'; g.textBaseline = 'middle';
-  g.fillText(document.querySelector('#cap h1').textContent, 28, 54, PW - 56);
+  g.fillText(document.querySelector('#cap h1').textContent, 28, 58, PW - 290);
   g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif';
-  g.fillText('Pinch or trigger and move: turn  ·  both hands: resize  ·  quick pinch on a star: its name', 28, 104, PW - 56);
+  g.fillText('Pinch or trigger and move: turn  ·  both hands: resize  ·  quick pinch on a star: its name', 28, 120, PW - 56);
   g.textAlign = 'center';
   for (const b of BTN) {
     const dis = b.dis && b.dis(), on = b.on && b.on(), hov = XR.hover === b && !dis;
@@ -660,6 +788,17 @@ function drawPanel() {
     g.fillStyle = dis ? '#556070' : '#fff'; g.font = '500 30px system-ui,sans-serif';
     g.fillText(b.text, b.x + b.w / 2, b.y + b.h / 2 - 2, b.w - 16);
   }
+  { // slider: value box, track, filled part, knob
+    const dis = SL.dis(), v = SL.get(), t = (v - SL.min) / (SL.max - SL.min), hov = XR.hover === SL && !dis, cy = SL.y + SL.h / 2;
+    g.fillStyle = dis ? '#18222f' : '#163a5e'; g.beginPath(); g.roundRect(SL.x, SL.y, 260, SL.h, 16); g.fill();
+    g.fillStyle = dis ? '#556070' : '#fff'; g.font = '500 30px system-ui,sans-serif';
+    g.fillText('Height ×' + v, SL.x + 130, cy - 2, 240);
+    g.lineCap = 'round'; g.lineWidth = 14;
+    g.strokeStyle = '#1d3a5a'; g.beginPath(); g.moveTo(SL.x0, cy); g.lineTo(SL.x1, cy); g.stroke();
+    const kx = SL.x0 + (SL.x1 - SL.x0) * t;
+    g.strokeStyle = dis ? '#2a3442' : '#4fb3e8'; g.beginPath(); g.moveTo(SL.x0, cy); g.lineTo(kx, cy); g.stroke();
+    g.fillStyle = dis ? '#556070' : hov ? '#ffffff' : '#cfe8ff'; g.beginPath(); g.arc(kx, cy, hov ? 30 : 26, 0, 6.2832); g.fill();
+  }
   g.textAlign = 'left'; ptex.needsUpdate = true;
 }
 const rc = new THREE.Raycaster();
@@ -667,7 +806,7 @@ function panelHit(o, d) {          // -> { b: button or null, dist } when the ra
   if (!panel.visible) return null;
   rc.set(o, d); const h = rc.intersectObject(panel)[0]; if (!h) return null;
   const x = h.uv.x * PW, y = (1 - h.uv.y) * PH;
-  return { b: BTN.find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance };
+  return { b: [...BTN, SL].find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance, x, y };
 }
 function rayOf(pose, o, d) {
   const p = pose.transform.position, q = pose.transform.orientation;
@@ -701,7 +840,7 @@ function startXR(s) {
   s.addEventListener('end', endXR);
   s.addEventListener('selectstart', onSelStart); s.addEventListener('selectend', onSelEnd);
   s.addEventListener('inputsourceschange', e => { for (const src of e.removed) { XR.drags.delete(src); dropRay(src); dropHand(src); } });
-  if (clouds) clouds.geometry = cloudGeoXR || (cloudGeoXR = new THREE.SphereGeometry(1, 384, 192));   // ~150k triangles, not ~1M
+  inXR = true; setMeshes();
   starMat.uniforms.uPx.value = .5; starMat.uniforms.uK.value = .35;
   vrBtn.textContent = 'Exit VR';
   return r.xr.setSession(s);
@@ -713,7 +852,7 @@ function endXR() {
   while (XR.picks.length) dropPick(XR.picks.pop());
   holder.position.set(0, 0, 0); holder.quaternion.identity(); holder.scale.setScalar(1); holder.visible = true;
   world.rotation.set(0, 0, 0); panel.visible = false;
-  if (clouds) clouds.geometry = cloudGeo;
+  inXR = false; setMeshes();
   starMat.uniforms.uPx.value = r.getPixelRatio(); starMat.uniforms.uK.value = 1;
   vrBtn.textContent = 'Enter VR'; rs(); centreOnCity();
 }
@@ -724,7 +863,8 @@ function onSelStart(e) {
   const o = V(), d = V(); rayOf(rp, o, d);
   const ph = panelHit(o, d);
   if (ph) {                                    // on the panel: press a button, never turn the globe
-    if (ph.b && !(ph.b.dis && ph.b.dis())) { ph.b.act(); drawPanel(); }
+    if (ph.b === SL) { if (!SL.dis()) { sliderTo(ph.x); XR.drags.set(src, { ui: true, slider: true }); return; } }
+    else if (ph.b && !(ph.b.dis && ph.b.dis())) { ph.b.act(); drawPanel(); }
     XR.drags.set(src, { ui: true }); return;
   }
   const d0 = o.distanceTo(holder.position);
@@ -847,6 +987,10 @@ function xrFrame(frame, dt) {
   }
   if (hov !== XR.hover) { XR.hover = hov; drawPanel(); }
   // grabs: one hand turns the globe as if holding its surface; two hands resize it
+  for (const [src, g] of XR.drags) if (g.slider) {     // dragging the Height × slider
+    const rp = frame.getPose(src.targetRaySpace, ref);
+    if (rp) { rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph) sliderTo(ph.x); }
+  }
   const act = [];
   for (const [src, g] of XR.drags) if (!g.ui) { g.cur = handle(src, frame, ref, g.d0, g.cur || V()); if (g.cur) act.push(g); }
   if (act.length >= 2) {
@@ -873,7 +1017,7 @@ function xrFrame(frame, dt) {
     const a = age < 5000 ? 1 : 1 - (age - 5000) / 1000; pk.sp.material.opacity = a; pk.rg.material.opacity = a; pk.rg.lookAt(eye);
   }
 }
-window.globe = { XR, holder, world, panel, BTN, pickStarXR };   // handle for debugging in the headset's console
+window.globe = { XR, holder, world, panel, BTN, SL, pickStarXR, cam, ctl, U };   // handle for debugging in the headset's console
 
 const tmp = new THREE.Vector3(), cpos = new THREE.Vector3(), clock = new THREE.Clock();
 r.setAnimationLoop((t, frame) => {
@@ -897,6 +1041,7 @@ r.setAnimationLoop((t, frame) => {
 page = (page.replace("__TITLE__", html.escape(title)).replace("__SUB__", html.escape(sub))
             .replace("__CFG__", safe(json.dumps(cfg, ensure_ascii=False)))
             .replace("__SKY__", safe(sky))
+            .replace("__DEMCREDIT__", html.escape(dem_credit)).replace("__DEM__", dem_b64)
             .replace("__THREE__", "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js" if cdn == "1" else js(vendor / "three.module.min.js"))
             .replace("__ORBIT__", "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js" if cdn == "1" else js(vendor / "OrbitControls.js"))
             .replace("__TEX__", "data:image/jpeg;base64," + base64.b64encode(raw).decode())

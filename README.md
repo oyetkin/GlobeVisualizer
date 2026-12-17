@@ -8,7 +8,7 @@ real sun position, a star map placed for that instant, and a pin on the city you
 [![The globe for İzmir, 24 July 2024, 12:00 local time](docs/izmir_globe.jpg)](https://oyetkin.github.io/GlobeVisualizer/docs/izmir.html)
 
 **[▶ Open the interactive globe](https://oyetkin.github.io/GlobeVisualizer/docs/izmir.html)**: spin it, zoom in on the
-3D clouds, hover the stars. It's the file the example below produces, at 4096 px (8.6 MB, so give it a few
+3D clouds, hover the stars. It's the file the example below produces, at 4096 px (10 MB with the terrain data, so give it a few
 seconds to load). [`docs/izmir.html`](docs/izmir.html) is the same file; download it to open it offline.
 Opened in Meta Quest Browser or in Safari on Apple Vision Pro, the same page has an **Enter VR** button
 (see [In VR](#in-vr-proof-of-concept)).
@@ -65,7 +65,8 @@ or `-p LAT,LON,LABEL`.
 | Explore stars | Mouse: hover a star for its name, designation and magnitude (5,044 stars). Touch: tap stars to label them; each label stays about 2 s, then fades, and several can show at once. On by default on phones |
 | City pin | Pin with a dashed line up to the zenith |
 | Clouds, 3D cloud tops, Cloud shadows | Separate cloud layer, its relief and its shadows |
-| Height × | Cloud-height exaggeration, ×1 to ×60 |
+| Terrain (relief) | Off at start. Raises the land by its height (ETOPO1 elevation, 10′ ≈ 18 km grid) with hill shading. The same Height × value exaggerates terrain and cloud tops, and clouds never sit below the ground, so mountains and clouds stay in proportion |
+| Height × | Exaggeration of cloud heights and terrain, ×1 to ×60 |
 | Enter VR | Shown in VR browsers (Meta Quest Browser, Safari on Apple Vision Pro) when the page is served over https |
 
 ### In VR (proof of concept)
@@ -130,6 +131,8 @@ December 2022, then Himawari-9.
 | `-w 4096` | Smaller file for email (about 6 MB instead of 17 MB) |
 | `-e N` | Default cloud-height exaggeration (20) |
 | `--flat` | Single combined texture, no separate cloud layer |
+| `--no-dem` | Leave out the terrain data (by default it is embedded, about 1.4 MB; downloaded once into `cache/`) |
+| `--terrain-on`, `--dem FILE` | Start with terrain shown; use another elevation netCDF |
 | `--cdn` | Load three.js from jsDelivr instead of embedding it |
 | `--stars-off`, `-r X` | Star map hidden at start; its radius in Earth radii |
 | `--width N` (build) | Texture width, default 8192 |

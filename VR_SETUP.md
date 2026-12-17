@@ -57,6 +57,7 @@ Quest is connected by USB. In the page's console, `globe` gives access to the VR
 | Turn the globe | Hold trigger and move the controller | Point at the globe, pinch and move | Pinch and move your hand |
 | Resize | Both triggers and pull apart / together, or thumbstick up/down | Pinch with both hands and pull apart / together | Pinch with both hands and pull apart / together |
 | Name a star | Point and click the trigger | Point and pinch quickly | Look at it and pinch quickly |
+| Height × slider (clouds and terrain) | Point at the slider, hold the trigger and drag | Point at the slider, pinch and drag | Look at the slider, pinch and move your hand |
 | Layers, spin, size, face the city, exit | Point at the panel and click | Point at the panel and pinch | Look at a button and pinch |
 
 Your tracked hands are drawn as dots and lines, and a ring between thumb and index finger closes as you pinch
