@@ -26,6 +26,8 @@
 #       --dem FILE        use this elevation netCDF instead of the default ETOPO1 10' grid (downloaded once
 #                         from GitHub into cache/ next to this script, or $GLOBE_CACHE)
 #       --terrain-on      start the page with terrain shown
+#       --hard-clouds     skip the display softening of the clouds (rounded tops, baked cloud self-shadow and
+#                         folds); by default it is baked in and the page has a 'Soft clouds' checkbox
 #   -t, --title TEXT      caption title   (default from the YYYYMMDDTHHMMZ stamp in the name)
 #   -s, --sub TEXT        caption subtitle
 #   -w, --width N         downscale texture to N px wide before embedding (e.g. 4096 for email)
@@ -39,7 +41,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENDOR="$HERE/vendor"; THREE_VER=0.160.0; CEL_VER=0.7.35
-TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0
+TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1
 BUILD=(); DOBUILD=0
 
 while [[ $# -gt 0 ]]; do
@@ -56,12 +58,13 @@ while [[ $# -gt 0 ]]; do
     --no-dem) DEM=none; shift;;
     --dem) DEM="$2"; shift 2;;
     --terrain-on) TERRAIN_ON=1; shift;;
+    --hard-clouds) SOFT=0; shift;;
     -t|--title) TITLE="$2"; shift 2;;
     -s|--sub) SUB="$2"; shift 2;;
     -w|--width) WIDTH="$2"; shift 2;;
     -q|--quality) QUALITY="$2"; shift 2;;
     -b|--build) shift; DOBUILD=1; BUILD=("$@"); break;;
-    -h|--help) sed -n '2,42p' "$0"; exit 0;;
+    -h|--help) sed -n '2,44p' "$0"; exit 0;;
     *) TEX="$1"; shift;;
   esac
 done
@@ -122,7 +125,7 @@ fi
 
 STAMP=$(basename "$TEX" | grep -oE '[0-9]{8}T[0-9]{4}Z' || true)
 
-GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
+GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
 import base64, datetime as dt, html, io, json, os, re, sys, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 tex, out, vendor, stamp, title, sub, width, quality, city, pin, star_r, stars_on, tz_name, exag, flat, cdn = sys.argv[1:17]
@@ -244,6 +247,61 @@ elif dem_opt != "none":
     dem_cfg = {"w": W, "h": H, "max": max(1, int(u16.max()))}
     print(f">> terrain: {W}x{H}, highest {dem_cfg['max']} m, {len(dem_b64) / 1e6:.1f} MB embedded ({dem_path.name})")
 
+# ---------------------------------------------------------------- soft clouds (display only)
+# The satellites give cloud opacity and cloud-top height per pixel. For display, the heights are smoothed
+# (opacity-weighted, so gaps don't drag tops down) and tapered toward cloud edges, giving rounded tops instead
+# of walls. Two lighting terms are baked for this moment's sun, in real units so they hold at any Height x:
+#   horizon toward the sun (tan): a cloud point is in the shadow of taller cloud when Height x * tan > tan(sun elevation)
+#   cavity (m): how far a point sits below its surroundings, for darker folds
+def soft_clouds(alpha_bytes, height_bytes, sun_latlon, zmax, W=2048, H=1024):
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage as ndi
+    R_E = 6371000.0
+    a_hi = Image.open(io.BytesIO(alpha_bytes)).convert("L")
+    h_hi = Image.open(io.BytesIO(height_bytes)).convert("L").resize(a_hi.size, Image.BILINEAR)
+    A_hi = np.asarray(a_hi, np.float32) / 255
+    Hm_hi = np.asarray(h_hi, np.float32) / 255 * zmax
+    down = lambda x, w, h: np.asarray(Image.fromarray(x.astype(np.float32), "F").resize((w, h), Image.BOX), np.float32)
+    A = np.clip(down(A_hi, W, H), 0, 1)
+    h = down(Hm_hi * A_hi, W, H) / np.maximum(A, 1e-4)                  # opacity-weighted mean height per cell
+    g = lambda x, sg: ndi.gaussian_filter(x, sg, mode=("nearest", "wrap"))
+    hw = g(h * A, 1.6) / np.maximum(g(A, 1.6), 1e-4)
+    ab = g(A, 2.2); t = np.clip((ab - .03) / (.55 - .03), 0, 1); t = t * t * (3 - 2 * t)
+    hs = np.minimum(hw * t ** .6, zmax)                                  # domes sloping down to the cloud edge
+    lat = np.radians(90 - (np.arange(H) + .5) * 180 / H)[:, None]; lon = np.radians(-180 + (np.arange(W) + .5) * 360 / W)[None, :]
+    sl, so = np.radians(sun_latlon[0]), np.radians(sun_latlon[1])
+    S = np.array([np.cos(sl) * np.cos(so), np.cos(sl) * np.sin(so), np.sin(sl)])
+    se = -np.sin(lon) * S[0] + np.cos(lon) * S[1]
+    sn = -np.sin(lat) * np.cos(lon) * S[0] - np.sin(lat) * np.sin(lon) * S[1] + np.cos(lat) * S[2]
+    su = np.cos(lat) * np.cos(lon) * S[0] + np.cos(lat) * np.sin(lon) * S[1] + np.sin(lat) * S[2]
+    nrm = np.hypot(se, sn) + 1e-9; de, dn = se / nrm, sn / nrm
+    clat = np.maximum(np.cos(lat), .05)
+    rows0 = np.arange(H, dtype=np.float32)[:, None] + 0 * de; cols0 = np.arange(W, dtype=np.float32)[None, :] + 0 * de
+    hor = np.zeros((H, W), np.float32)
+    for dpx in np.geomspace(.7, 36, 20):                                 # ~14 km .. ~700 km toward the sun
+        d = dpx * 2 * np.pi / W
+        rows = np.clip(rows0 - d * dn / np.pi * H, 0, H - 1)
+        cols = (cols0 + d * de / clat / (2 * np.pi) * W) % W
+        smp = ndi.map_coordinates(hs, [rows, cols], order=1, mode="nearest")
+        hor = np.maximum(hor, (smp - hs) / (d * R_E))
+    hor[su < -.05] = 0
+    cav = np.clip(g(hs, 4.0) - hs, 0, None)
+    png = lambda arr, mode: (lambda b: (Image.fromarray(arr, mode).save(b, "PNG", compress_level=9), b.getvalue())[1])(io.BytesIO())
+    shape = png(np.round(255 * hs / zmax).astype(np.uint8), "L")
+    q = lambda x, step: np.clip(np.round(down(255 * np.sqrt(np.clip(x, 0, 1)), W // 2, H // 2) / step) * step, 0, 255).astype(np.uint8)
+    light = np.dstack([np.zeros((H // 2, W // 2), np.uint8), q(hor / .3, 4), q(cav / 6000, 8)])
+    return shape, png(light, "RGB")
+
+soft_shape = soft_light = None
+if layers and os.environ.get("GLOBE_SOFT", "1") == "1":
+    try:
+        import scipy  # noqa: F401
+    except ImportError:
+        sys.exit("soft clouds need scipy (python3 -m pip install scipy), or pass --hard-clouds")
+    soft_shape, soft_light = soft_clouds(alpha_raw, height_raw, lmeta["sun"], lmeta.get("height_max_m", 20000))
+    print(f">> soft clouds: shape {len(soft_shape) / 1e6:.2f} MB + light {len(soft_light) / 1e6:.2f} MB")
+
 iso = None
 tz = tz_name or city_tz
 if not tz:
@@ -277,7 +335,7 @@ if not out:
 cfg = {"iso": iso, "lat": lat, "lon": lon, "label": label, "starR": float(star_r), "starsOn": stars_on == "1",
        "layers": bool(layers), "exag": float(exag),
        "sun": lmeta["sun"] if layers else None, "zmax": lmeta.get("height_max_m", 20000) if layers else 20000,
-       "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1"}
+       "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1", "soft": bool(soft_shape)}
 sky = (vendor / "sky.json").read_text(encoding="utf-8")
 js = lambda p: "data:text/javascript;base64," + base64.b64encode(p.read_bytes()).decode()
 safe = lambda s: s.replace("</", "<\\/")
@@ -330,6 +388,7 @@ body.explore #c{cursor:crosshair}
     <div id="cl" hidden><hr>
       <label><input type="checkbox" id="oCld" checked> Clouds</label>
       <label><input type="checkbox" id="o3d" checked> 3D cloud tops</label>
+      <label title="Rounded tops, billowy edges and richer light, for display; off shows the clouds as measured"><input type="checkbox" id="oSoft" checked> Soft clouds</label>
       <label><input type="checkbox" id="oShd" checked> Cloud shadows</label>
       <label><input type="checkbox" id="oTer" disabled> Terrain (relief)</label>
       <label class="rng" for="oExag">Height × <output id="exv"></output><input type="range" id="oExag" min="1" max="60" step="1"></label>
@@ -367,6 +426,25 @@ function centreOnCity() { cam.position.copy(P(CFG.lat, CFG.lon, fitDistance()));
 const TL = new THREE.TextureLoader();
 const tex = TL.load($('earth').src, () => $('load').remove());
 tex.anisotropy = r.capabilities.getMaxAnisotropy();
+// tileable 3D value noise (lattices of 8 and 16 cells per period) for the soft clouds' billow detail
+function noiseTex(N) {
+  let sd = 12345; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const oct = [[8, .65], [16, .35]].map(([L, w]) => ({ L, w, g: Float32Array.from({ length: L ** 3 }, rnd) }));
+  const d = new Uint8Array(N ** 3), sm = t => t * t * (3 - 2 * t), l = (a, b, t) => a + (b - a) * t;
+  for (let z = 0, i = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++, i++) {
+    let v = 0;
+    for (const { L, w, g } of oct) {
+      const fx = x * L / N, fy = y * L / N, fz = z * L / N, x0 = Math.floor(fx), y0 = Math.floor(fy), z0 = Math.floor(fz);
+      const tx = sm(fx - x0), ty = sm(fy - y0), tz = sm(fz - z0), G = (a, b, c) => g[((c % L) * L + (b % L)) * L + (a % L)];
+      v += w * l(l(l(G(x0, y0, z0), G(x0 + 1, y0, z0), tx), l(G(x0, y0 + 1, z0), G(x0 + 1, y0 + 1, z0), tx), ty),
+                 l(l(G(x0, y0, z0 + 1), G(x0 + 1, y0, z0 + 1), tx), l(G(x0, y0 + 1, z0 + 1), G(x0 + 1, y0 + 1, z0 + 1), tx), ty), tz);
+    }
+    d[i] = v * 255;
+  }
+  const t = new THREE.Data3DTexture(d, N, N, N); t.format = THREE.RedFormat;
+  t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
+  return t;
+}
 let clouds = null, U = null, earthMesh = null, inXR = false, demU16 = null;
 const earthGeo = new THREE.SphereGeometry(1, 256, 128);
 let earthGeoT = null, earthGeoTX = null, cloudGeo = null, cloudGeoXR = null;
@@ -378,13 +456,19 @@ if (CFG.layers) {
   for (const t of [tex, aT, hT]) t.wrapS = THREE.RepeatWrapping;
   const sun = P(CFG.sun[0], CFG.sun[1], 1).normalize();
   const dem0 = new THREE.DataTexture(new Uint16Array([0]), 1, 1, THREE.RedFormat, THREE.HalfFloatType); dem0.needsUpdate = true;
+  // soft clouds (display only): smoothed, edge-tapered tops (csoft) and baked light terms (clight); 3D billow noise
+  const sT = CFG.soft ? TL.load($('csoft').src) : hT, lT = CFG.soft ? TL.load($('clight').src) : hT;
+  for (const t of [sT, lT]) { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.wrapS = THREE.RepeatWrapping; }
   U = { uGround: { value: tex }, uAlpha: { value: aT }, uHeight: { value: hT }, uSun: { value: sun },
+        uSoft: { value: sT }, uLight: { value: lT }, uSoftOn: { value: CFG.soft ? 1 : 0 }, uNoise: { value: noiseTex(CFG.soft ? 64 : 2) },
         uExag: { value: CFG.exag }, uZmax: { value: CFG.zmax / 6371000 }, uShadow: { value: 1 }, uClouds: { value: 1 },
         // terrain: DEM normalised 0..1 over 0..dem.max metres; uTerr = exaggeration while terrain is shown, else 0
         uDem: { value: dem0 }, uTerr: { value: 0 }, uDemK: { value: CFG.dem ? CFG.dem.max / 6371000 : 0 } };
   const UV = 'vec2 toUv(vec3 p){return vec2(atan(-p.z,p.x)/6.2831853+.5, asin(clamp(p.y,-1.,1.))/3.1415927+.5);}';
   // ground height above sea level in Earth radii, exaggerated exactly like the cloud tops
   const TER = 'uniform sampler2D uDem;uniform float uTerr,uDemK;float T(vec2 t){return textureLod(uDem,t,0.).r*uDemK*uTerr;}';
+  // cloud-top height 0..1 of zmax: softened for display, or as measured
+  const CHK = 'uniform sampler2D uHeight,uSoft;uniform float uSoftOn;float CH(vec2 t){return uSoftOn>.5?textureLod(uSoft,t,0.).r:textureLod(uHeight,t,0.).r;}';
   earthMesh = new THREE.Mesh(earthGeo, new THREE.ShaderMaterial({ uniforms: U,
     vertexShader: `${TER}varying vec2 vUv;varying vec3 vP,vT;
       void main(){vUv=uv;vP=normalize(position);vT=vP;float h=0.;
@@ -394,14 +478,14 @@ if (CFG.layers) {
           float hn=(T(uv+vec2(0.,px.y))-T(uv-vec2(0.,px.y)))/(2.*px.y*3.1415927);
           vec3 e=normalize(vec3(vP.z,0.,-vP.x)+1e-6),nn=cross(vP,e);vT=normalize(vP-he*e-hn*nn);}
         gl_Position=projectionMatrix*modelViewMatrix*vec4(vP*(1.+h),1.);}`,
-    fragmentShader: `${TER}uniform sampler2D uGround,uAlpha,uHeight;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
+    fragmentShader: `${TER}${CHK}uniform sampler2D uGround,uAlpha;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
       varying vec2 vUv;varying vec3 vP,vT;${UV}
       void main(){
         vec3 g=texture2D(uGround,vUv).rgb; float cs=dot(vP,uSun);
         if(uTerr>0.){float rel=clamp(1.+2.*(dot(normalize(vT),uSun)-cs),.45,1.4);g*=mix(1.,rel,smoothstep(0.,.2,cs));}
         if(uShadow>.5&&uClouds>.5&&cs>.02){                 // shadow of the cloud that sits sunward of this point
           vec3 sh=normalize(uSun-cs*vP); float tz=min(sqrt(1.-cs*cs)/cs,4.);
-          float h=max(textureLod(uHeight,vUv,0.).r*uZmax*max(uExag,1.)-T(vUv),0.);   // cloud height above the ground
+          float h=max(CH(vUv)*uZmax*max(uExag,1.)-T(vUv),0.);   // cloud height above the ground
           float a=textureLod(uAlpha,toUv(normalize(vP+sh*h*tz)),1.).r;
           g*=1.-.55*a*smoothstep(.02,.15,cs);
         }
@@ -411,27 +495,54 @@ if (CFG.layers) {
   cloudGeo = new THREE.SphereGeometry(1, 1024, 512);
   clouds = new THREE.Mesh(cloudGeo, new THREE.ShaderMaterial({ uniforms: U,
     transparent: true, depthWrite: false,
-    vertexShader: `${TER}uniform sampler2D uHeight;uniform float uExag,uZmax;varying vec2 vUv;varying vec3 vN,vS;
+    vertexShader: `${TER}${CHK}uniform float uExag,uZmax;uniform vec3 uSun;varying vec2 vUv;varying vec3 vN,vS,vV,vSv;
       // cloud-top height above sea level, never below the ground under it (both exaggerated alike)
-      float H(vec2 t){return max(textureLod(uHeight,t,0.).r*uZmax*uExag,T(t));}
+      float H(vec2 t){return max(CH(t)*uZmax*uExag,T(t));}
       void main(){vUv=uv;vN=normalize(position);float h=H(uv);
         // smooth surface normal of the displaced shell from height differences east-west and north-south
-        vec2 px=1./vec2(textureSize(uHeight,0));float cl=max(sqrt(1.-vN.y*vN.y),.05);
+        vec2 px=1./vec2(uSoftOn>.5?textureSize(uSoft,0):textureSize(uHeight,0));float cl=max(sqrt(1.-vN.y*vN.y),.05);
         float he=(H(uv+vec2(px.x,0.))-H(uv-vec2(px.x,0.)))/(2.*px.x*6.2831853*cl);
         float hn=(H(uv+vec2(0.,px.y))-H(uv-vec2(0.,px.y)))/(2.*px.y*3.1415927);
         vec3 e=normalize(vec3(vN.z,0.,-vN.x)+1e-6),nn=cross(vN,e);   // east, north
         vS=normalize(vN-he*e-hn*nn);
         float lift=uTerr>0.?.0004:.0015;                  // small gap above the surface; smaller over terrain
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(vN*(1.+lift+h),1.);}`,
-    fragmentShader: `uniform sampler2D uAlpha,uHeight;uniform vec3 uSun;varying vec2 vUv;varying vec3 vN,vS;
+        vec4 mv=modelViewMatrix*vec4(vN*(1.+lift+h),1.);vV=mv.xyz;vSv=normalMatrix*uSun;   // for the silver lining
+        gl_Position=projectionMatrix*mv;}`,
+    fragmentShader: `${CHK}precision highp sampler3D;uniform sampler2D uAlpha,uLight;uniform sampler3D uNoise;uniform vec3 uSun;uniform float uExag;
+      varying vec2 vUv;varying vec3 vN,vS,vV,vSv;
+      float fbm(vec3 p,float fw){           // 3 octaves of tileable noise; octaves finer than a pixel fade to their mean
+        float n=0.,amp=.6;
+        for(int i=0;i<3;i++){n+=amp*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5);p*=2.07;fw*=2.07;amp*=.5;}
+        return clamp(.5+n*2.2,0.,1.);}
       void main(){
         float a=texture2D(uAlpha,vUv).r; if(a<.01) discard;
-        float hn=clamp(texture2D(uHeight,vUv).r*20./12.,0.,1.);       // 0..1 over 0..12 km
+        float hn=clamp(CH(vUv)*20./12.,0.,1.);                       // 0..1 over 0..12 km
         float cs=dot(vN,uSun), day=smoothstep(-.12,.10,cs);
         vec3 fn=normalize(vS);
-        float relief=clamp(1.+1.6*(dot(fn,uSun)-cs),.55,1.25);       // slopes facing the sun brighter
-        vec3 cd=vec3(.96,.97,1.)*(.82+.18*hn)*mix(1.,relief,smoothstep(.0,.2,cs));
-        vec3 cn=vec3(.50,.58,.70)*(.55+.45*hn)*mix(1.,.85+.3*(1.-dot(fn,vN)),.5);
+        vec3 cn=vec3(.50,.58,.70)*(.55+.45*hn)*mix(1.,.85+.3*(1.-dot(fn,vN)),.5);   // night side
+        if(uSoftOn<.5){                                               // as measured: plain relief shading
+          float relief=clamp(1.+1.6*(dot(fn,uSun)-cs),.55,1.25);     // slopes facing the sun brighter
+          vec3 cd=vec3(.96,.97,1.)*(.82+.18*hn)*mix(1.,relief,smoothstep(.0,.2,cs));
+          gl_FragColor=vec4(mix(cn,cd,day),a); return;
+        }
+        // billows: noise fixed to the Earth (~30 km and finer) feathers the edges and bumps the tops
+        vec3 np=vN*26.; float n=fbm(np,length(fwidth(np))*8.);
+        a=clamp(a*(1.+(n-.5)*1.7*(1.-a)),0.,1.); if(a<.01) discard;
+        float hb=(n-.5)*max(uExag,2.)*3e-5;
+        vec3 dpx=dFdx(vN),dpy=dFdy(vN); float dhx=dFdx(hb),dhy=dFdy(hb);
+        vec3 r1=cross(dpy,fn),r2=cross(fn,dpx); float det=dot(dpx,r1);
+        if(abs(det)>1e-14) fn=normalize(abs(det)*fn-sign(det)*(dhx*r1+dhy*r2));
+        // light: soft wrap-around sun, baked shadow from taller cloud and darker folds (both scale with Height x),
+        // warm light near the terminator, sky fill, and a silver lining when looking toward the sun
+        vec3 L=texture2D(uLight,vUv).rgb; float hor=L.g*L.g*.3, cav=L.b*L.b*6.;
+        float tanEl=cs/max(sqrt(1.-cs*cs),1e-3);
+        float lit=smoothstep(-.06,.06,tanEl-uExag*hor);
+        float ao=clamp(1.-.018*uExag*cav,.75,1.);
+        float wrap=clamp((dot(fn,uSun)+.5)/1.5,0.,1.);
+        vec3 sunC=mix(vec3(1.,.70,.48),vec3(1.,.985,.96),smoothstep(.02,.28,cs));
+        vec3 cd=(sunC*(.14+.74*wrap*lit)+vec3(.55,.63,.78)*.2)*ao*(.9+.1*hn);
+        float mu=dot(normalize(vV),normalize(vSv));
+        cd+=sunC*(.64/pow(1.36-1.2*mu,1.5))*.08*(1.-.7*a)*lit*smoothstep(0.,.12,cs);
         gl_FragColor=vec4(mix(cn,cd,day),a);
       }` }));
   clouds.renderOrder = 1; world.add(clouds);
@@ -564,14 +675,17 @@ if (CFG.layers) {
     const on = $('oCld').checked, d3 = $('o3d').checked, e = +$('oExag').value, ter = $('oTer').checked && !!demU16;
     clouds.visible = on; U.uClouds.value = on ? 1 : 0; U.uShadow.value = $('oShd').checked ? 1 : 0;
     U.uExag.value = d3 ? e : 0; U.uTerr.value = ter ? e : 0; $('exv').textContent = e;
-    $('o3d').disabled = $('oShd').disabled = !on; $('oExag').disabled = !((on && d3) || ter);
+    const soft = CFG.soft && $('oSoft').checked; U.uSoftOn.value = soft ? 1 : 0;
+    $('o3d').disabled = $('oShd').disabled = $('oSoft').disabled = !on; $('oExag').disabled = !((on && d3) || ter);
     pinG.position.copy(P(CFG.lat, CFG.lon, ter ? demAt(CFG.lat, CFG.lon) / 6371000 * e : 0));   // pin stands on the ground
     setMeshes();
     const what = [on && d3 && 'cloud heights', ter && 'terrain'].filter(Boolean).join(' and ');
-    $('exnote').textContent = what ? `${what[0].toUpperCase() + what.slice(1)} exaggerated ×${e}. ` : '';
+    $('exnote').textContent = (what ? `${what[0].toUpperCase() + what.slice(1)} exaggerated ×${e}. ` : '')
+      + (on && soft ? 'Cloud shapes softened and textured for display. ' : '');
     if (inXR) drawPanel();
   };
-  ['oCld', 'o3d', 'oShd', 'oExag', 'oTer'].forEach(id => $(id).addEventListener('input', csync)); csync();
+  if (!CFG.soft) $('oSoft').closest('label').hidden = true;
+  ['oCld', 'o3d', 'oShd', 'oExag', 'oTer', 'oSoft'].forEach(id => $(id).addEventListener('input', csync)); csync();
   // terrain: uint16 metres, zlib-compressed, base64 in the page; decoded once into a half-float texture
   if (!CFG.dem) $('oTer').closest('label').hidden = true;
   else (async () => {
@@ -1036,7 +1150,7 @@ r.setAnimationLoop((t, frame) => {
   r.render(sc, cam);
 });
 </script>
-<img id="earth" hidden alt="" src="__TEX__"><img id="calpha" hidden alt="" src="__ALPHA__"><img id="cheight" hidden alt="" src="__HEIGHT__">
+<img id="earth" hidden alt="" src="__TEX__"><img id="calpha" hidden alt="" src="__ALPHA__"><img id="cheight" hidden alt="" src="__HEIGHT__"><img id="csoft" hidden alt="" src="__SOFT__"><img id="clight" hidden alt="" src="__LIGHT__">
 </body></html>"""
 page = (page.replace("__TITLE__", html.escape(title)).replace("__SUB__", html.escape(sub))
             .replace("__CFG__", safe(json.dumps(cfg, ensure_ascii=False)))
@@ -1046,7 +1160,9 @@ page = (page.replace("__TITLE__", html.escape(title)).replace("__SUB__", html.es
             .replace("__ORBIT__", "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js" if cdn == "1" else js(vendor / "OrbitControls.js"))
             .replace("__TEX__", "data:image/jpeg;base64," + base64.b64encode(raw).decode())
             .replace("__ALPHA__", "data:image/jpeg;base64," + base64.b64encode(alpha_raw).decode() if alpha_raw else "")
-            .replace("__HEIGHT__", "data:image/png;base64," + base64.b64encode(height_raw).decode() if height_raw else ""))
+            .replace("__HEIGHT__", "data:image/png;base64," + base64.b64encode(height_raw).decode() if height_raw else "")
+            .replace("__SOFT__", "data:image/png;base64," + base64.b64encode(soft_shape).decode() if soft_shape else "")
+            .replace("__LIGHT__", "data:image/png;base64," + base64.b64encode(soft_light).decode() if soft_light else ""))
 tmp_out = f"{out}.tmp{os.getpid()}"
 Path(tmp_out).write_text(page, encoding="utf-8"); os.replace(tmp_out, out)   # atomic
 print(f"wrote {out}  ({len(page)/1e6:.1f} MB, texture {len(raw)/1e6:.1f} MB)")

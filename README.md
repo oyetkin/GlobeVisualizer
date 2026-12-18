@@ -65,6 +65,7 @@ or `-p LAT,LON,LABEL`.
 | Explore stars | Mouse: hover a star for its name, designation and magnitude (5,044 stars). Touch: tap stars to label them; each label stays about 2 s, then fades, and several can show at once. On by default on phones |
 | City pin | Pin with a dashed line up to the zenith |
 | Clouds, 3D cloud tops, Cloud shadows | Separate cloud layer, its relief and its shadows |
+| Soft clouds | On at start. For display only: cloud tops are smoothed and taper toward cloud edges, edges and tops get fine billow detail, and the light adds soft wrap-around shading, shadows cast by taller cloud onto lower cloud (baked for this moment's sun, valid at any Height ×), darker folds, warm light near the terminator and a silver lining toward the sun. Off shows the clouds as measured |
 | Terrain (relief) | Off at start. Raises the land by its height (ETOPO1 elevation, 10′ ≈ 18 km grid) with hill shading. The same Height × value exaggerates terrain and cloud tops, and clouds never sit below the ground, so mountains and clouds stay in proportion |
 | Height × | Exaggeration of cloud heights and terrain, ×1 to ×60 |
 | Enter VR | Shown in VR browsers (Meta Quest Browser, Safari on Apple Vision Pro) when the page is served over https |
@@ -132,6 +133,7 @@ December 2022, then Himawari-9.
 | `-e N` | Default cloud-height exaggeration (20) |
 | `--flat` | Single combined texture, no separate cloud layer |
 | `--no-dem` | Leave out the terrain data (by default it is embedded, about 1.4 MB; downloaded once into `cache/`) |
+| `--hard-clouds` | Leave out the soft-cloud data (about 0.9 MB) and the Soft clouds option |
 | `--terrain-on`, `--dem FILE` | Start with terrain shown; use another elevation netCDF |
 | `--cdn` | Load three.js from jsDelivr instead of embedding it |
 | `--stars-off`, `-r X` | Star map hidden at start; its radius in Earth radii |
