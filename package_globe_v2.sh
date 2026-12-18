@@ -231,7 +231,15 @@ elif dem_opt != "none":
             print(f">> fetching terrain data (2.7 MB): {DEM_URL}")
             dem_path.parent.mkdir(parents=True, exist_ok=True)
             try:
-                data = urllib.request.urlopen(DEM_URL, timeout=120).read()
+                import ssl
+                try:
+                    data = urllib.request.urlopen(DEM_URL, timeout=120).read()
+                except urllib.error.URLError as e:     # python.org Python on macOS ships without root certificates:
+                    if not isinstance(e.reason, ssl.SSLCertVerificationError):   # retry with certifi's bundle
+                        raise
+                    import certifi
+                    data = urllib.request.urlopen(DEM_URL, timeout=120,
+                                                  context=ssl.create_default_context(cafile=certifi.where())).read()
             except Exception as e:
                 sys.exit(f"could not download the terrain data ({e}); pass --no-dem to build without it")
             if hashlib.sha256(data).hexdigest() != DEM_SHA256:
