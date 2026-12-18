@@ -108,6 +108,7 @@ A time whose data is not published yet is left out with a warning (`--strict` st
 | City pin | Pin with a dashed line up to the zenith |
 | Clouds, 3D cloud tops, Cloud shadows | Separate cloud layer, its relief and its shadows |
 | Soft clouds | On at start. For display only: cloud tops are smoothed and taper toward cloud edges, edges and tops get fine billow detail, and the light adds soft wrap-around shading, shadows cast by taller cloud onto lower cloud (baked for this moment's sun, valid at any Height ×), darker folds, warm light near the terminator and a silver lining toward the sun. Off shows the clouds as measured |
+| Cloud depth | Off at start; needs 3D cloud tops. Fills each cloud between an estimated base and its measured top with see-through layers (4 on a screen, 2 in VR), so clouds look solid from the side, at the globe's edge and up close, and no longer like hollow sheets. Seen from straight above they change little, so the measured tops still read as before. Cloud bases are estimated, not measured: dense cloud is drawn deep, faint cloud shallow. Costs more GPU time; in VR it may lower the frame rate on Quest 2 |
 | Terrain (relief) | Off at start. Raises the land by its height (ETOPO1 elevation, 10′ ≈ 18 km grid) with hill shading. The same Height × value exaggerates terrain and cloud tops, and clouds never sit below the ground, so mountains and clouds stay in proportion |
 | Height × | Exaggeration of cloud heights and terrain, ×1 to ×60 |
 | Enter VR | Shown in VR browsers (Meta Quest Browser, Safari on Apple Vision Pro) when the page is served over https |
@@ -177,6 +178,7 @@ December 2022, then Himawari-9.
 | `--no-dem` | Leave out the terrain data (by default it is embedded, about 1.4 MB; downloaded once into `cache/`) |
 | `--animate` | Package all the textures given (two or more times) as one animation; see [Animation](#animation-the-last-few-hours) |
 | `--hard-clouds` | Leave out the soft-cloud data (about 0.9 MB) and the Soft clouds option |
+| `--depth-on` | Start with Cloud depth on |
 | `--terrain-on`, `--dem FILE` | Start with terrain shown; use another elevation netCDF |
 | `--cdn` | Load three.js from jsDelivr instead of embedding it |
 | `--stars-off`, `-r X` | Star map hidden at start; its radius in Earth radii |

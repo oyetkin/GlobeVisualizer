@@ -64,3 +64,7 @@ Your tracked hands are drawn as dots and lines, and a ring between thumb and ind
 and turns gold while the pinch is held (the headset asks once for hand-tracking permission; add `?hands=0` to the
 address to turn this off). On Quest a pointing ray comes from each hand, with a dot where it meets the panel or
 the globe; on Vision Pro there is no hand ray, because a pinch acts on what you look at.
+
+The panel's top two rows toggle Clouds, 3D tops, Soft, Depth, Shadows, Terrain, Stars, Constellations, Lat/lon grid
+and City pin. Depth (see-through layers that make clouds look solid from the side) draws 2 layers in VR; if Quest 2
+stutters with Depth and Terrain both on, turn one of them off.

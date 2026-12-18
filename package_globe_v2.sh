@@ -26,6 +26,7 @@
 #       --dem FILE        use this elevation netCDF instead of the default ETOPO1 10' grid (downloaded once
 #                         from GitHub into cache/ next to this script, or $GLOBE_CACHE)
 #       --terrain-on      start the page with terrain shown
+#       --depth-on        start with 'Cloud depth' (stacked see-through cloud layers) switched on
 #       --hard-clouds     skip the display softening of the clouds (rounded tops, baked cloud self-shadow and
 #                         folds); by default it is baked in and the page has a 'Soft clouds' checkbox
 #   -t, --title TEXT      caption title   (default from the YYYYMMDDTHHMMZ stamp in the name)
@@ -44,7 +45,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENDOR="$HERE/vendor"; THREE_VER=0.160.0; CEL_VER=0.7.35
-TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1
+TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1; DEPTH_ON=0
 BUILD=(); DOBUILD=0; ANIM=0; FRAMES=()
 
 while [[ $# -gt 0 ]]; do
@@ -63,12 +64,13 @@ while [[ $# -gt 0 ]]; do
     --terrain-on) TERRAIN_ON=1; shift;;
     --hard-clouds) SOFT=0; shift;;
     --animate) ANIM=1; shift;;
+    --depth-on) DEPTH_ON=1; shift;;
     -t|--title) TITLE="$2"; shift 2;;
     -s|--sub) SUB="$2"; shift 2;;
     -w|--width) WIDTH="$2"; shift 2;;
     -q|--quality) QUALITY="$2"; shift 2;;
     -b|--build) shift; DOBUILD=1; BUILD=("$@"); break;;
-    -h|--help) sed -n '2,47p' "$0"; exit 0;;
+    -h|--help) sed -n '2,48p' "$0"; exit 0;;
     *) TEX="$1"; FRAMES+=("$1"); shift;;
   esac
 done
@@ -146,7 +148,7 @@ fi
 
 STAMP=$(basename "$TEX" | grep -oE '[0-9]{8}T[0-9]{4}Z' || true)
 
-GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
+GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" GLOBE_DEPTH_ON="$DEPTH_ON" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
 import base64, datetime as dt, html, io, json, os, re, sys, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 tex, out, vendor, stamp, title, sub, width, quality, city, pin, star_r, stars_on, tz_name, exag, flat, cdn = sys.argv[1:17]
@@ -439,7 +441,7 @@ if not out:
 cfg = {"iso": iso, "lat": lat, "lon": lon, "label": label, "starR": float(star_r), "starsOn": stars_on == "1",
        "layers": bool(layers), "exag": float(exag),
        "sun": lmeta["sun"] if layers else None, "zmax": lmeta.get("height_max_m", 20000) if layers else 20000,
-       "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1", "soft": bool(soft_shape), "frames": frames_cfg, "tz": tz}
+       "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1", "soft": bool(soft_shape), "frames": frames_cfg, "tz": tz, "depthOn": os.environ.get("GLOBE_DEPTH_ON") == "1"}
 sky = (vendor / "sky.json").read_text(encoding="utf-8")
 js = lambda p: "data:text/javascript;base64," + base64.b64encode(p.read_bytes()).decode()
 safe = lambda s: s.replace("</", "<\\/")
@@ -497,6 +499,7 @@ body.explore #c{cursor:crosshair}
       <label><input type="checkbox" id="oCld" checked> Clouds</label>
       <label><input type="checkbox" id="o3d" checked> 3D cloud tops</label>
       <label title="Rounded tops, billowy edges and richer light, for display; off shows the clouds as measured"><input type="checkbox" id="oSoft" checked> Soft clouds</label>
+      <label title="See-through layers between an estimated cloud base and the measured top: cloud sides and thickness at the globe's edge and up close (cloud bases are estimated)"><input type="checkbox" id="oStack"> Cloud depth</label>
       <label><input type="checkbox" id="oShd" checked> Cloud shadows</label>
       <label><input type="checkbox" id="oTer" disabled> Terrain (relief)</label>
       <label class="rng" for="oExag">Height × <output id="exv"></output><input type="range" id="oExag" min="1" max="60" step="1"></label>
@@ -557,6 +560,7 @@ let clouds = null, U = null, earthMesh = null, inXR = false, demU16 = null, anim
 const ANIM = !!(CFG.layers && CFG.frames && CFG.frames.length > 1);
 const earthGeo = new THREE.SphereGeometry(1, 256, 128);
 let earthGeoT = null, earthGeoTX = null, cloudGeo = null, cloudGeoXR = null;
+const shells = []; let shellGeo = null, shellGeoXR = null, depthOn = false;
 if (CFG.layers) {
   // textures are used as stored (sRGB values in, sRGB values out), so no colour-space conversion
   tex.colorSpace = THREE.NoColorSpace;
@@ -660,6 +664,9 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
   clouds = new THREE.Mesh(cloudGeo, new THREE.ShaderMaterial({ uniforms: U,
     transparent: true, depthWrite: false,
     vertexShader: `${ANI}${TER}${CHK}uniform float uExag,uZmax;uniform vec3 uSun;varying vec2 vUv;varying vec3 vN,vS,vV,vSv;
+#ifdef SHELL
+      uniform float uS;uniform sampler2D uAlpha;precision highp sampler3D;uniform sampler3D uNoise;varying vec3 vNv;
+#endif
       // cloud-top height above sea level, never below the ground under it (both exaggerated alike)
       float H(vec2 t){return max(CH(t)*uZmax*uExag,T(t));}
       void main(){vUv=uv;vN=normalize(position);float h=H(uv);
@@ -669,11 +676,27 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
         float hn=(H(uv+vec2(0.,px.y))-H(uv-vec2(0.,px.y)))/(2.*px.y*3.1415927);
         vec3 e=normalize(vec3(vN.z,0.,-vN.x)+1e-6),nn=cross(vN,e);   // east, north
         vS=normalize(vN-he*e-hn*nn);
+#ifdef SHELL
+        // cloud depth: a layer between an estimated base and the top (faint cloud shallow, dense cloud deep),
+        // spaced a little irregularly so the layers don't read as slices
+        float sa=WL(uAlpha,uAlpha2,uv,0.).r, sg=T(uv), sb=max(sg,h*(1.-mix(.25,.85,sa*sa)));
+        float sj=(textureLod(uNoise,vN*13.,0.).r-.5)*.17;
+        h=max(mix(sb,h,clamp(uS+sj,0.,1.)),sg); vNv=normalMatrix*vN;
+#endif
         float lift=uTerr>0.?.0004:.0015;                  // small gap above the surface; smaller over terrain
         vec4 mv=modelViewMatrix*vec4(vN*(1.+lift+h),1.);vV=mv.xyz;vSv=normalMatrix*uSun;   // for the silver lining
         gl_Position=projectionMatrix*mv;}`,
     fragmentShader: `${ANI}${CHK}precision highp sampler3D;uniform sampler2D uAlpha,uLight;uniform sampler3D uNoise;uniform vec3 uSun;uniform float uExag;
       varying vec2 vUv;varying vec3 vN,vS,vV,vSv;
+#ifdef SHELL
+      uniform float uS;varying vec3 vNv;
+      // inner layers: darker deeper down; faint seen from above (the top keeps the measured opacity), denser edge-on
+      #define SHADE(c) ((c)*mix(.6,.94,uS))
+      #define SHA(a) ((a)*.42*mix(.15,1.,smoothstep(.2,.8,1.-abs(dot(normalize(vV),normalize(vNv))))))
+#else
+      #define SHADE(c) (c)
+      #define SHA(a) (a)
+#endif
       float fbm(vec3 p,float fw){           // 3 octaves of tileable noise; octaves finer than a pixel fade to their mean
         float n=0.,amp=.6;
         for(int i=0;i<3;i++){n+=amp*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5);p*=2.07;fw*=2.07;amp*=.5;}
@@ -687,7 +710,7 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
         if(uSoftOn<.5){                                               // as measured: plain relief shading
           float relief=clamp(1.+1.6*(dot(fn,uSun)-cs),.55,1.25);     // slopes facing the sun brighter
           vec3 cd=vec3(.96,.97,1.)*(.82+.18*hn)*mix(1.,relief,smoothstep(.0,.2,cs));
-          gl_FragColor=vec4(mix(cn,cd,day),a); return;
+          gl_FragColor=vec4(SHADE(mix(cn,cd,day)),SHA(a)); return;
         }
         // billows: noise fixed to the Earth (~30 km and finer) feathers the edges and bumps the tops
         vec3 np=vN*26.; float fw=length(fwidth(np))*8.;
@@ -712,9 +735,15 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
         vec3 cd=(sunC*(.14+.74*wrap*lit)+vec3(.55,.63,.78)*.2)*ao*(.9+.1*hn);
         float mu=dot(normalize(vV),normalize(vSv));
         cd+=sunC*(.64/pow(1.36-1.2*mu,1.5))*.08*(1.-.7*a)*lit*smoothstep(0.,.12,cs);
-        gl_FragColor=vec4(mix(cn,cd,day),a);
+        gl_FragColor=vec4(SHADE(mix(cn,cd,day)),SHA(a));
       }` }));
   clouds.renderOrder = 1; world.add(clouds);
+  // cloud depth: the same shaders with SHELL defined, one mesh per layer, drawn bottom-up before the top surface
+  for (let i = 0; i < 4; i++) {
+    const m = new THREE.Mesh(cloudGeo, new THREE.ShaderMaterial({ uniforms: { ...U, uS: { value: 0 } }, transparent: true, depthWrite: false,
+      vertexShader: '#define SHELL\n' + clouds.material.vertexShader, fragmentShader: '#define SHELL\n' + clouds.material.fragmentShader }));
+    m.visible = false; m.renderOrder = .5 + i * .1; world.add(m); shells.push(m);
+  }
 } else {
   tex.colorSpace = THREE.SRGBColorSpace;
   world.add(new THREE.Mesh(earthGeo, new THREE.MeshBasicMaterial({ map: tex })));
@@ -725,6 +754,11 @@ function setMeshes() {          // finer Earth mesh only while terrain is shown;
   earthMesh.geometry = !ter ? earthGeo
     : inXR ? (earthGeoTX ||= new THREE.SphereGeometry(1, 384, 192)) : (earthGeoT ||= new THREE.SphereGeometry(1, 768, 384));
   clouds.geometry = inXR ? (cloudGeoXR ||= new THREE.SphereGeometry(1, 384, 192)) : cloudGeo;   // ~150k triangles, not ~1M
+  const n = inXR ? 2 : 4;                         // cloud depth: 4 layers on a screen, 2 in VR (lighter meshes too)
+  shells.forEach((m, i) => {
+    m.visible = depthOn && i < n; m.material.uniforms.uS.value = (i + 1) / (n + 1);
+    m.geometry = inXR ? (shellGeoXR ||= new THREE.SphereGeometry(1, 256, 128)) : (shellGeo ||= new THREE.SphereGeometry(1, 512, 256));
+  });
 }
 // ground height (m) at lat/lon from the decoded DEM, bilinear
 function demAt(lat, lon) {
@@ -848,15 +882,17 @@ if (CFG.layers) {
     U.uExag.value = d3 ? e : 0; U.uTerr.value = ter ? e : 0; $('exv').textContent = e;
     const soft = CFG.soft && $('oSoft').checked; U.uSoftOn.value = soft ? 1 : 0;
     $('o3d').disabled = $('oShd').disabled = $('oSoft').disabled = !on; $('oExag').disabled = !((on && d3) || ter);
+    $('oStack').disabled = !on || !d3; depthOn = on && d3 && $('oStack').checked;
     pinG.position.copy(P(CFG.lat, CFG.lon, ter ? demAt(CFG.lat, CFG.lon) / 6371000 * e : 0));   // pin stands on the ground
     setMeshes();
     const what = [on && d3 && 'cloud heights', ter && 'terrain'].filter(Boolean).join(' and ');
     $('exnote').textContent = (what ? `${what[0].toUpperCase() + what.slice(1)} exaggerated ×${e}. ` : '')
-      + (on && soft ? 'Cloud shapes softened and textured for display. ' : '');
+      + (on && soft ? 'Cloud shapes softened and textured for display. ' : '') + (depthOn ? 'Cloud bases estimated. ' : '');
     if (inXR) drawPanel();
   };
   if (!CFG.soft) $('oSoft').closest('label').hidden = true;
-  ['oCld', 'o3d', 'oShd', 'oExag', 'oTer', 'oSoft'].forEach(id => $(id).addEventListener('input', csync)); csync();
+  $('oStack').checked = !!CFG.depthOn;
+  ['oCld', 'o3d', 'oShd', 'oExag', 'oTer', 'oSoft', 'oStack'].forEach(id => $(id).addEventListener('input', csync)); csync();
   // terrain: uint16 metres, zlib-compressed, base64 in the page; decoded once into a half-float texture
   if (!CFG.dem) $('oTer').closest('label').hidden = true;
   else (async () => {
@@ -1070,20 +1106,23 @@ panel.visible = false; sc.add(panel);
 const flip = (id, ev) => { const el = $(id); el.checked = !el.checked; el.dispatchEvent(new Event(ev)); };
 const noClouds = () => !CFG.layers || !$('oCld').checked;
 const cell = (col, row) => ({ x: 24 + col * 250, y: 150 + row * 112, w: 226, h: 96 });
+const cell5 = (col, row) => ({ x: 24 + col * 198, y: 150 + row * 112, w: 182, h: 96 });
 const BTN = [
-  ['Clouds', () => $('oCld').checked, () => flip('oCld', 'input'), () => !CFG.layers, 0, 0],
-  ['3D tops', () => $('o3d').checked, () => flip('o3d', 'input'), noClouds, 1, 0],
-  ['Shadows', () => $('oShd').checked, () => flip('oShd', 'input'), noClouds, 2, 0],
-  ['Terrain', () => $('oTer').checked, () => flip('oTer', 'input'), () => !CFG.layers || $('oTer').disabled, 3, 0],
-  ['Stars', () => $('oStars').checked, () => flip('oStars', 'change'), null, 0, 1],
-  ['Constellations', () => $('oCons').checked, () => flip('oCons', 'change'), () => !$('oStars').checked, 1, 1],
-  ['Lat/lon grid', () => $('oGrid').checked, () => flip('oGrid', 'change'), null, 2, 1],
-  ['City pin', () => $('oPin').checked, () => flip('oPin', 'change'), null, 3, 1],
-  ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }, null, 0, 3],
-  ['Size −', null, () => setScale(XR.scale / 1.25), null, 1, 3],
-  ['Size +', null, () => setScale(XR.scale * 1.25), null, 2, 3],
-  ['Face ' + CFG.label, null, () => { XR.placed = false; }, null, 3, 3],
-].map(([text, on, act, dis, col, row]) => ({ text, on, act, dis, ...cell(col, row) }));
+  ['Clouds', () => $('oCld').checked, () => flip('oCld', 'input'), () => !CFG.layers, 0, 0, cell5],
+  ['3D tops', () => $('o3d').checked, () => flip('o3d', 'input'), noClouds, 1, 0, cell5],
+  ['Soft', () => CFG.soft && $('oSoft').checked, () => flip('oSoft', 'input'), () => noClouds() || !CFG.soft, 2, 0, cell5],
+  ['Depth', () => depthOn, () => flip('oStack', 'input'), () => noClouds() || !$('o3d').checked, 3, 0, cell5],
+  ['Shadows', () => $('oShd').checked, () => flip('oShd', 'input'), noClouds, 4, 0, cell5],
+  ['Terrain', () => $('oTer').checked, () => flip('oTer', 'input'), () => !CFG.layers || $('oTer').disabled, 0, 1, cell5],
+  ['Stars', () => $('oStars').checked, () => flip('oStars', 'change'), null, 1, 1, cell5],
+  ['Constellations', () => $('oCons').checked, () => flip('oCons', 'change'), () => !$('oStars').checked, 2, 1, cell5],
+  ['Lat/lon grid', () => $('oGrid').checked, () => flip('oGrid', 'change'), null, 3, 1, cell5],
+  ['City pin', () => $('oPin').checked, () => flip('oPin', 'change'), null, 4, 1, cell5],
+  ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }, null, 0, 3, cell],
+  ['Size −', null, () => setScale(XR.scale / 1.25), null, 1, 3, cell],
+  ['Size +', null, () => setScale(XR.scale * 1.25), null, 2, 3, cell],
+  ['Face ' + CFG.label, null, () => { XR.placed = false; }, null, 3, 3, cell],
+].map(([text, on, act, dis, col, row, at]) => ({ text, on, act, dis, ...at(col, row) }));
 BTN.push({ text: 'Exit VR', act: () => XR.session && XR.session.end(), x: PW - 230, y: 22, w: 206, h: 72 });
 if (ANIM) BTN.push({ text: 'Play', label: () => AN.playing ? 'Pause' : 'Play', on: () => AN.playing, act: () => AN.toggle(), ...cell(0, 4) });
 // Height × slider (row 3): drag along the track with a pinch or trigger; drives the page's own slider
@@ -1111,7 +1150,7 @@ function drawPanel() {
     g.fillStyle = dis ? '#18222f' : on ? (hov ? '#4a8ec8' : '#2f6fa3') : (hov ? '#2a5a88' : '#163a5e');
     g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 16); g.fill();
     if (on && !dis) { g.fillStyle = '#9fe0ff'; g.fillRect(b.x + 18, b.y + b.h - 14, b.w - 36, 5); }
-    g.fillStyle = dis ? '#556070' : '#fff'; g.font = '500 30px system-ui,sans-serif';
+    g.fillStyle = dis ? '#556070' : '#fff'; g.font = b.w < 200 ? '500 26px system-ui,sans-serif' : '500 30px system-ui,sans-serif';
     g.fillText(b.label ? b.label() : b.text, b.x + b.w / 2, b.y + b.h / 2 - 2, b.w - 16);
   }
   { // slider: value box, track, filled part, knob
