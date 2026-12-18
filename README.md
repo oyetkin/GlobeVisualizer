@@ -54,6 +54,48 @@ About 200 cities are built in (`cities.py`), with time zones and Turkish spellin
 `python3 -m pip install timezonefinder`. The globe pins and centres on that city; override with `-c NAME`
 or `-p LAT,LON,LABEL`.
 
+## Animation: the last few hours
+
+```bash
+python3 -m pip install opencv-python-headless       # once, for the cloud motion
+./animate_globe.sh --city Izmir                     # the last 6 hours, one satellite time per hour
+```
+
+`animate_globe.sh` builds one globe per satellite time (by default the newest normally published, about
+90 minutes ago, and every hour back from it for 6 hours), then packages them into **one page that plays them
+in a loop**:
+
+```
+frames_w2048/globe_<stamp>/                          one build per time (kept; later runs reuse them)
+earth_<first>-<last>_izmir_anim.html                 the animated globe (about 20 MB for 7 times)
+```
+
+- **In-between moments follow the clouds.** The packager measures how the clouds moved between each pair of
+  satellite times (optical flow on the cloud opacity) and the page moves both neighbouring times along
+  that motion before blending them, so clouds drift instead of fading out in one place and in at the next.
+  The soft-cloud detail travels with them. The sun, day/night lighting and the star map move with the time,
+  and the zenith mark stays above the city.
+- **Controls.** Desktop: play/pause (or the space bar), a time slider and the speed (½× to 4×) at the top
+  left; the caption shows the local time. VR: **Play** and a time slider on the bottom row of the panel.
+  Everything else (layers, terrain, Height ×, soft clouds, VR) works as on a still globe.
+- **What to expect.** Movement between satellite times is interpolated, not observed: weather systems that
+  travel look right, but storms that grow within an hour swell smoothly instead of bursting. Europe, Africa
+  and the Indian Ocean come from an hourly mosaic, so steps under 60 minutes only add detail over the
+  Americas, the Pacific and East Asia (GOES and Himawari, every 10 minutes).
+- **Size and time.** Each time is a full build: about 1 GB of downloads the first time (mostly Himawari)
+  and a few minutes. Frames are 2048 px by default; `--width 4096` doubles the page size.
+
+```bash
+./animate_globe.sh --city Seattle --hours 3 --step 20             # last 3 hours, every 20 minutes
+./animate_globe.sh --city Izmir --end "2024-07-24 12:00" --hours 12 -- --terrain-on   # a fixed span
+./animate_globe.sh --city Izmir --jobs 2                          # two builds at once (needs the memory)
+./package_globe_v2.sh --animate -c Izmir frames_w2048/globe_*/texture_*.jpg   # re-package existing builds
+```
+
+`--hours`, `--step` (minutes), `--end` (local time in the city), `--width`, `--jobs` and `-o` set the span and
+output; anything after `--` goes to `package_globe_v2.sh` (e.g. `--terrain-on`, `--exag 30`, `--stars-off`).
+A time whose data is not published yet is left out with a warning (`--strict` stops instead).
+
 ## In the page
 
 | Control | What it does |
@@ -133,6 +175,7 @@ December 2022, then Himawari-9.
 | `-e N` | Default cloud-height exaggeration (20) |
 | `--flat` | Single combined texture, no separate cloud layer |
 | `--no-dem` | Leave out the terrain data (by default it is embedded, about 1.4 MB; downloaded once into `cache/`) |
+| `--animate` | Package all the textures given (two or more times) as one animation; see [Animation](#animation-the-last-few-hours) |
 | `--hard-clouds` | Leave out the soft-cloud data (about 0.9 MB) and the Soft clouds option |
 | `--terrain-on`, `--dem FILE` | Start with terrain shown; use another elevation netCDF |
 | `--cdn` | Load three.js from jsDelivr instead of embedding it |
@@ -160,6 +203,8 @@ build at 8192 px (about 1.5 GB at `--width 4096`).
 
 ## Other tools in this repository
 
+- `animate_globe.sh`: builds a series of times and packages them as one animated globe (see [Animation](#animation-the-last-few-hours)).
+- `start_vr.sh`: serves `docs/` to a headset over Wi-Fi (https) or USB (see [VR_SETUP.md](VR_SETUP.md)).
 - `package_globe.sh`: version 1 packager. Single texture, no star map.
 - `goes_globe.html`: live viewer for NASA GIBS GeoColor imagery, or your own dropped images.
 - `globe_viewer.html`: minimal viewer; drop any equirectangular texture onto it.

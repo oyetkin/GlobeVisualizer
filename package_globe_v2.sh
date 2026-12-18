@@ -33,6 +33,9 @@
 #   -w, --width N         downscale texture to N px wide before embedding (e.g. 4096 for email)
 #   -q, --quality N       JPEG quality when re-encoding (default 88)
 #   -b, --build ARGS..    run ./build_globe.py ARGS first, then package its texture (must be last)
+#       --animate         package ALL the textures given (2 or more builds, any order) as one animation that
+#                         plays them in a loop, with in-between frames interpolated along the cloud motion;
+#                         see animate_globe.sh, which builds the frames and calls this. Default width 2048
 # Examples:
 #   ./package_globe_v2.sh --build --dallas "2023-12-17 21:00"
 #   ./package_globe_v2.sh --build --seattle "2026-12-14 10:00"     # any major city, its local time
@@ -42,7 +45,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENDOR="$HERE/vendor"; THREE_VER=0.160.0; CEL_VER=0.7.35
 TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1
-BUILD=(); DOBUILD=0
+BUILD=(); DOBUILD=0; ANIM=0; FRAMES=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -59,13 +62,14 @@ while [[ $# -gt 0 ]]; do
     --dem) DEM="$2"; shift 2;;
     --terrain-on) TERRAIN_ON=1; shift;;
     --hard-clouds) SOFT=0; shift;;
+    --animate) ANIM=1; shift;;
     -t|--title) TITLE="$2"; shift 2;;
     -s|--sub) SUB="$2"; shift 2;;
     -w|--width) WIDTH="$2"; shift 2;;
     -q|--quality) QUALITY="$2"; shift 2;;
     -b|--build) shift; DOBUILD=1; BUILD=("$@"); break;;
-    -h|--help) sed -n '2,44p' "$0"; exit 0;;
-    *) TEX="$1"; shift;;
+    -h|--help) sed -n '2,47p' "$0"; exit 0;;
+    *) TEX="$1"; FRAMES+=("$1"); shift;;
   esac
 done
 
@@ -85,6 +89,23 @@ if [[ -z "$TEX" ]]; then
   [[ -n "$TEX" ]] || { echo "no texture given and none found in ./globe_*/ - run with --build or pass a file" >&2; exit 1; }
 fi
 [[ -f "$TEX" ]] || { echo "texture not found: $TEX" >&2; exit 1; }
+GLOBE_FRAMES=""
+if [[ $ANIM -eq 1 ]]; then
+  [[ ${#FRAMES[@]} -ge 2 ]] || { echo "--animate needs two or more textures (one per time)" >&2; exit 1; }
+  for f in "${FRAMES[@]}"; do [[ -f "$f" ]] || { echo "texture not found: $f" >&2; exit 1; }; done
+  # frames in time order; the newest one is the 'main' frame (caption, star map reference)
+  GLOBE_FRAMES=$(python3 -c '
+import re, sys
+seen = {}
+for f in sys.argv[1:]:
+    m = re.search(r"\d{8}T\d{4}Z", f)
+    if not m: sys.exit("--animate: no YYYYMMDDTHHMMZ stamp in the name of " + f)
+    seen.setdefault(m.group(0), f)
+if len(seen) < 2: sys.exit("--animate needs textures from two or more different times")
+print("\n".join(seen[k] for k in sorted(seen)))' "${FRAMES[@]}")
+  TEX=$(printf '%s\n' "$GLOBE_FRAMES" | tail -1)
+  WIDTH=${WIDTH:-2048}
+fi
 
 # vendored assets; fetched from the npm CDN only if missing
 mkdir -p "$VENDOR"
@@ -125,7 +146,7 @@ fi
 
 STAMP=$(basename "$TEX" | grep -oE '[0-9]{8}T[0-9]{4}Z' || true)
 
-GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
+GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
 import base64, datetime as dt, html, io, json, os, re, sys, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 tex, out, vendor, stamp, title, sub, width, quality, city, pin, star_r, stars_on, tz_name, exag, flat, cdn = sys.argv[1:17]
@@ -302,6 +323,76 @@ if layers and os.environ.get("GLOBE_SOFT", "1") == "1":
     soft_shape, soft_light = soft_clouds(alpha_raw, height_raw, lmeta["sun"], lmeta.get("height_max_m", 20000))
     print(f">> soft clouds: shape {len(soft_shape) / 1e6:.2f} MB + light {len(soft_light) / 1e6:.2f} MB")
 
+# ---------------------------------------------------------------- animation frames (--animate)
+# Each frame: ground, cloud opacity, cloud-top height (half width; it is ~10 km data), soft-cloud shape and light
+# (baked with that frame's own sun). Between consecutive frames: a cloud-motion field (optical flow on the cloud
+# opacity, wrapped across the date line) so the page can interpolate along the motion instead of cross-fading.
+frame_list = [f for f in os.environ.get("GLOBE_FRAMES", "").splitlines() if f.strip()]
+frames_cfg, frame_imgs = None, ""
+if len(frame_list) >= 2:
+    if not layers:
+        sys.exit("--animate needs builds with separate cloud layers (not --flat or older builds)")
+    import numpy as np
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = None
+    try:
+        import cv2
+    except ImportError:
+        sys.exit("animations need OpenCV for the cloud motion: python3 -m pip install opencv-python-headless")
+    FW, FH = 1024, 512
+    hw = max(1024, (int(width) if width else 4096) // 2)
+    def small_png(b):
+        im = Image.open(io.BytesIO(b)).convert("L")
+        if im.width > hw: im = im.resize((hw, hw // 2), Image.BILINEAR)
+        o = io.BytesIO(); im.save(o, "PNG", compress_level=9); return o.getvalue()
+    def flow(a, b):
+        pad = 64
+        A, B = (cv2.GaussianBlur(np.hstack([x[:, -pad:], x, x[:, :pad]]), (0, 0), 1.2) for x in (a, b))
+        f = cv2.calcOpticalFlowFarneback(A, B, None, 0.5, 5, 31, 5, 7, 1.5, cv2.OPTFLOW_FARNEBACK_GAUSSIAN)[:, pad:-pad]
+        du = cv2.GaussianBlur(np.ascontiguousarray(f[..., 0]), (0, 0), 3) / FW         # texture u per step (east)
+        dv = -cv2.GaussianBlur(np.ascontiguousarray(f[..., 1]), (0, 0), 3) / FH        # texture v per step (north)
+        k = max(float(np.percentile(np.abs(np.concatenate([du.ravel(), dv.ravel()])), 99.9)), 1e-5) * 2.02
+        rgb = np.dstack([(du / k + .5) * 255, (dv / k + .5) * 255, np.zeros_like(du)]).round().clip(0, 255).astype(np.uint8)
+        o = io.BytesIO(); Image.fromarray(rgb, "RGB").save(o, "PNG", compress_level=9)
+        return o.getvalue(), k, float(np.percentile(np.hypot(du * FW, dv * FH), 99))
+    fr = []
+    for i, tp in enumerate(frame_list):
+        st = re.search(r"\d{8}T\d{4}Z", Path(tp).name).group(0); d = Path(tp).parent
+        c = {"ground": d / f"ground_{st}.jpg", "alpha": d / f"cloudalpha_{st}.jpg",
+             "height": d / f"cloudheight_{st}.png", "meta": d / f"layers_{st}.json"}
+        miss = [k for k, v in c.items() if not v.exists()]
+        if miss:
+            sys.exit(f"--animate: {d} has no {', '.join(miss)} (needs a build with cloud layers)")
+        meta = json.loads(c["meta"].read_text())
+        if meta.get("height_max_m", 20000) != lmeta.get("height_max_m", 20000):
+            print(f">> warning: {st} uses a different height scale; heights may jump")
+        if st == stamp:                                   # the main (newest) frame is already loaded
+            g, a_, h_, ss, sl = raw, alpha_raw, height_raw, soft_shape, soft_light
+        else:
+            g, a_, h_ = jpeg_bytes(c["ground"]), jpeg_bytes(c["alpha"], grey=True), c["height"].read_bytes()
+            ss, sl = (soft_clouds(a_, h_, meta["sun"], meta.get("height_max_m", 20000)) if soft_shape else (None, None))
+        t_ = dt.datetime.strptime(st, "%Y%m%dT%H%MZ").replace(tzinfo=dt.timezone.utc)
+        m = np.asarray(Image.open(io.BytesIO(a_)).convert("L").resize((FW, FH), Image.BOX), np.uint8)
+        fr.append({"stamp": st, "iso": t_.strftime("%Y-%m-%dT%H:%M:00Z"), "t": t_, "sun": meta["sun"],
+                   "ground": g, "alpha": a_, "height": small_png(h_), "soft": ss, "light": sl, "m": m})
+        print(f">> frame {i + 1}/{len(frame_list)}: {st}  ({', '.join(f'{k} {v}%' for k, v in meta.get('sources', {}).items())})")
+    height_raw = fr[-1]["height"]                         # main frame embedded at the same size as the others
+    b64 = lambda kind, data: f"data:image/{kind};base64," + base64.b64encode(data).decode()
+    frames_cfg, parts = [], []
+    for i, f in enumerate(fr):
+        e = {"iso": f["iso"], "sun": f["sun"]}
+        if i < len(fr) - 1:
+            png, k, p99 = flow(f["m"], fr[i + 1]["m"]); e["flowK"] = k
+            parts.append(f'<img id="f{i}m" hidden alt="" src="{b64("png", png)}">')
+            print(f">> motion {f['stamp']} -> {fr[i + 1]['stamp']}: 99% of cloud moves under {p99 * 39.1:.0f} km")
+            parts += [f'<img id="f{i}{k_}" hidden alt="" src="{b64(kind, f[key])}">' for k_, kind, key in
+                      (("g", "jpeg", "ground"), ("a", "jpeg", "alpha"), ("h", "png", "height"))]
+            if f["soft"]:
+                parts += [f'<img id="f{i}s" hidden alt="" src="{b64("png", f["soft"])}">', f'<img id="f{i}l" hidden alt="" src="{b64("png", f["light"])}">']
+        frames_cfg.append(e)
+    frame_imgs = "\n".join(parts)
+    print(f">> animation: {len(fr)} frames, {fr[0]['stamp']} .. {fr[-1]['stamp']}, {len(frame_imgs) / 1e6:.1f} MB of extra frames")
+
 iso = None
 tz = tz_name or city_tz
 if not tz:
@@ -324,18 +415,23 @@ if stamp:
         title = title or f"{label} · {lt.day} {lt:%b %Y}, {hr}:{lt:%M %p %Z}"
         sub = sub or (f"{utc} · 3D cloud tops from NOAA satellites + GFS · stars placed for this moment" if layers
                       else f"{utc} · geostationary IR clouds · stars placed for this moment")
+        if frames_cfg and not sys.argv[6]:                  # animation, and no -s/--sub given
+            t0 = dt.datetime.strptime(frames_cfg[0]["iso"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).astimezone(ZoneInfo(tz))
+            sub = (f"{len(frames_cfg)} satellite times, {t0:%H:%M}–{lt:%H:%M} {lt:%Z} · in-between moments interpolated along "
+                   "the cloud motion · 3D cloud tops from NOAA satellites + GFS · stars placed for each moment")
     else:
         title = title or f"{label} · {utc}"
         sub = sub or "geostationary IR clouds · stars placed for this moment"
     print(f">> caption: {title}  |  {sub}")
 title = title or label; sub = sub or ""
 if not out:
-    out = f"earth_{stamp or 'globe'}_{re.sub(r'[^A-Za-z0-9]+', '_', norm(label) or 'pin')}.html"
+    span = f"{frames_cfg[0]['iso'][:16].replace('-', '').replace(':', '')}Z-{stamp}" if frames_cfg else (stamp or 'globe')
+    out = f"earth_{span}_{re.sub(r'[^A-Za-z0-9]+', '_', norm(label) or 'pin')}{'_anim' if frames_cfg else ''}.html"
 
 cfg = {"iso": iso, "lat": lat, "lon": lon, "label": label, "starR": float(star_r), "starsOn": stars_on == "1",
        "layers": bool(layers), "exag": float(exag),
        "sun": lmeta["sun"] if layers else None, "zmax": lmeta.get("height_max_m", 20000) if layers else 20000,
-       "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1", "soft": bool(soft_shape)}
+       "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1", "soft": bool(soft_shape), "frames": frames_cfg, "tz": tz}
 sky = (vendor / "sky.json").read_text(encoding="utf-8")
 js = lambda p: "data:text/javascript;base64," + base64.b64encode(p.read_bytes()).decode()
 safe = lambda s: s.replace("</", "<\\/")
@@ -350,6 +446,9 @@ html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 sy
 #cap h1{font:600 clamp(22px,4vw,34px)/1.05 system-ui,sans-serif;margin:0 0 4px;color:#fff}
 #cap small{color:#7f93a8}
 #ui{position:fixed;top:12px;right:12px;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#anim{position:fixed;top:12px;left:12px;display:flex;align-items:center;gap:10px;background:rgba(8,16,30,.8);padding:7px 12px;border-radius:12px;font:500 14px system-ui,sans-serif;color:#fff;z-index:3}
+#anim[hidden]{display:none}#anim input{width:min(34vw,380px);accent-color:#4fb3e8}#anim #tlab{min-width:4.6em;font-variant-numeric:tabular-nums}
+#anim select{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:4px 6px;font:inherit}#play{min-width:2.6em}
 #btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 button{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:0 14px;min-height:44px;font:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offset:2px}
@@ -377,6 +476,7 @@ body.explore #c{cursor:crosshair}
 </style></head><body>
 <canvas id="c"></canvas><div id="load">loading…</div><div id="tip" hidden></div>
 <div id="cap"><h1>__TITLE__</h1><div>__SUB__</div><small><span id="exnote"></span>Star map seen from outside the celestial sphere, so constellations appear mirror-reversed. Star data: d3-celestial. __DEMCREDIT__</small></div>
+<div id="anim" hidden><button id="play" title="Play / pause (space)">❚❚</button><input id="tl" type="range" min="0" max="1000" value="0" aria-label="Time"><span id="tlab"></span><select id="spd" title="Speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
 <div id="ui">
   <div id="btns"><button id="vr" disabled title="Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR">VR: use a headset</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
   <div id="opts">
@@ -445,7 +545,8 @@ function noiseTex(N) {
   t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
   return t;
 }
-let clouds = null, U = null, earthMesh = null, inXR = false, demU16 = null;
+let clouds = null, U = null, earthMesh = null, inXR = false, demU16 = null, animSet = null;
+const ANIM = !!(CFG.layers && CFG.frames && CFG.frames.length > 1);
 const earthGeo = new THREE.SphereGeometry(1, 256, 128);
 let earthGeoT = null, earthGeoTX = null, cloudGeo = null, cloudGeoXR = null;
 if (CFG.layers) {
@@ -463,14 +564,64 @@ if (CFG.layers) {
         uSoft: { value: sT }, uLight: { value: lT }, uSoftOn: { value: CFG.soft ? 1 : 0 }, uNoise: { value: noiseTex(CFG.soft ? 64 : 2) },
         uExag: { value: CFG.exag }, uZmax: { value: CFG.zmax / 6371000 }, uShadow: { value: 1 }, uClouds: { value: 1 },
         // terrain: DEM normalised 0..1 over 0..dem.max metres; uTerr = exaggeration while terrain is shown, else 0
-        uDem: { value: dem0 }, uTerr: { value: 0 }, uDemK: { value: CFG.dem ? CFG.dem.max / 6371000 : 0 } };
+        uDem: { value: dem0 }, uTerr: { value: 0 }, uDemK: { value: CFG.dem ? CFG.dem.max / 6371000 : 0 },
+        // animation: second frame of the pair, motion field, position within the step (unused by still pages)
+        uGround2: { value: tex }, uAlpha2: { value: aT }, uHeight2: { value: hT }, uSoft2: { value: sT }, uLight2: { value: lT },
+        uFlow: { value: hT }, uF: { value: 0 }, uFlowK: { value: 0 } };
+  if (ANIM) {
+    // frame i's maps; the newest frame is the page's main one. Kinds: g ground, a opacity, h height, s soft shape,
+    // l soft light, m motion i -> i+1. Only frames near the current moment stay on the GPU.
+    const ftex = {}, main = { g: tex, a: aT, h: hT, s: sT, l: lT }, N = CFG.frames.length;
+    const frameTex = (i, kind) => {
+      if (!CFG.soft && (kind === 's' || kind === 'l')) kind = 'h';
+      if (i === N - 1 && kind !== 'm') return main[kind];
+      const key = i + kind; if (ftex[key]) return ftex[key];
+      const img = $('f' + key), t = new THREE.Texture(img); t.wrapS = THREE.RepeatWrapping;
+      if (kind === 'g') t.colorSpace = THREE.NoColorSpace;
+      else if (kind === 'a') t.anisotropy = r.capabilities.getMaxAnisotropy();
+      else { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; }
+      if (img.complete) t.needsUpdate = true; else img.addEventListener('load', () => { t.needsUpdate = true; }, { once: true });
+      return (ftex[key] = t);
+    };
+    const fT = CFG.frames.map(f => Date.parse(f.iso)), sunV = CFG.frames.map(f => P(f.sun[0], f.sun[1], 1).normalize());
+    let pairK = -1;
+    animSet = ms => {              // show the moment ms (epoch milliseconds, within the frames' span)
+      let k = 0; while (k < N - 2 && ms >= fT[k + 1]) k++;
+      const f = Math.min(1, Math.max(0, (ms - fT[k]) / (fT[k + 1] - fT[k])));
+      if (k !== pairK) {
+        pairK = k;
+        for (const [u, kind] of [['Ground', 'g'], ['Alpha', 'a'], ['Height', 'h'], ['Soft', 's'], ['Light', 'l']]) {
+          U['u' + u].value = frameTex(k, kind); U['u' + u + '2'].value = frameTex(k + 1, kind);
+        }
+        U.uFlow.value = frameTex(k, 'm'); U.uFlowK.value = CFG.frames[k].flowK;
+        for (const key in ftex) { const i = parseInt(key, 10); if (i < k - 1 || i > k + 2) ftex[key].dispose(); }
+        if (k + 2 < N) for (const kind of 'gahslm') if (kind !== 'm' || k + 2 < N - 1) r.initTexture(frameTex(k + 2, kind));
+      }
+      U.uF.value = f;
+      U.uSun.value.copy(sunV[k]).lerp(sunV[k + 1], f).normalize();
+      // the star map turns with sidereal time, relative to the newest frame it was placed for
+      sky.rotation.y = -((ms - fT[N - 1]) / 864e5) * 360.98564736629 * D; zen.rotation.y = -sky.rotation.y;
+    };
+  }
   const UV = 'vec2 toUv(vec3 p){return vec2(atan(-p.z,p.x)/6.2831853+.5, asin(clamp(p.y,-1.,1.))/3.1415927+.5);}';
+  // animation: every per-frame map is read from the two frames around the current moment, each moved along the
+  // cloud motion (uFlow, texture units per step) by its share of the step, then blended. A still page compiles
+  // the same macros as plain lookups of its one frame, so its shaders do exactly what they did before.
+  const ANI = ANIM ? `#define ANIM
+uniform sampler2D uFlow,uGround2,uAlpha2,uHeight2,uSoft2,uLight2;uniform float uF,uFlowK;
+vec2 FL(vec2 t){return (textureLod(uFlow,t,0.).rg-.5)*uFlowK;}
+vec4 WL(sampler2D A,sampler2D B,vec2 t,float l){vec2 d=FL(t);return mix(textureLod(A,t-uF*d,l),textureLod(B,t+(1.-uF)*d,l),uF);}
+vec4 WT(sampler2D A,sampler2D B,vec2 t){vec2 d=FL(t);return mix(texture(A,t-uF*d),texture(B,t+(1.-uF)*d),uF);}
+vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(cos(la)*cos(th),sin(la),-cos(la)*sin(th));}
+` : `#define WL(A,B,t,l) textureLod(A,t,l)
+#define WT(A,B,t) texture(A,t)
+`;
   // ground height above sea level in Earth radii, exaggerated exactly like the cloud tops
   const TER = 'uniform sampler2D uDem;uniform float uTerr,uDemK;float T(vec2 t){return textureLod(uDem,t,0.).r*uDemK*uTerr;}';
   // cloud-top height 0..1 of zmax: softened for display, or as measured
-  const CHK = 'uniform sampler2D uHeight,uSoft;uniform float uSoftOn;float CH(vec2 t){return uSoftOn>.5?textureLod(uSoft,t,0.).r:textureLod(uHeight,t,0.).r;}';
+  const CHK = 'uniform sampler2D uHeight,uSoft;uniform float uSoftOn;float CH(vec2 t){return uSoftOn>.5?WL(uSoft,uSoft2,t,0.).r:WL(uHeight,uHeight2,t,0.).r;}';
   earthMesh = new THREE.Mesh(earthGeo, new THREE.ShaderMaterial({ uniforms: U,
-    vertexShader: `${TER}varying vec2 vUv;varying vec3 vP,vT;
+    vertexShader: `${ANI}${TER}varying vec2 vUv;varying vec3 vP,vT;
       void main(){vUv=uv;vP=normalize(position);vT=vP;float h=0.;
         if(uTerr>0.){h=T(uv);                                  // displaced surface and its normal (for hill shading)
           vec2 px=1./vec2(textureSize(uDem,0));float cl=max(sqrt(1.-vP.y*vP.y),.05);
@@ -478,15 +629,20 @@ if (CFG.layers) {
           float hn=(T(uv+vec2(0.,px.y))-T(uv-vec2(0.,px.y)))/(2.*px.y*3.1415927);
           vec3 e=normalize(vec3(vP.z,0.,-vP.x)+1e-6),nn=cross(vP,e);vT=normalize(vP-he*e-hn*nn);}
         gl_Position=projectionMatrix*modelViewMatrix*vec4(vP*(1.+h),1.);}`,
-    fragmentShader: `${TER}${CHK}uniform sampler2D uGround,uAlpha;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
+    fragmentShader: `${ANI}${TER}${CHK}uniform sampler2D uGround,uAlpha;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
       varying vec2 vUv;varying vec3 vP,vT;${UV}
       void main(){
-        vec3 g=texture2D(uGround,vUv).rgb; float cs=dot(vP,uSun);
+#ifdef ANIM
+        vec3 g=mix(texture(uGround,vUv),texture(uGround2,vUv),uF).rgb;   // day/night ground: cross-fade
+#else
+        vec3 g=texture2D(uGround,vUv).rgb;
+#endif
+        float cs=dot(vP,uSun);
         if(uTerr>0.){float rel=clamp(1.+2.*(dot(normalize(vT),uSun)-cs),.45,1.4);g*=mix(1.,rel,smoothstep(0.,.2,cs));}
         if(uShadow>.5&&uClouds>.5&&cs>.02){                 // shadow of the cloud that sits sunward of this point
           vec3 sh=normalize(uSun-cs*vP); float tz=min(sqrt(1.-cs*cs)/cs,4.);
           float h=max(CH(vUv)*uZmax*max(uExag,1.)-T(vUv),0.);   // cloud height above the ground
-          float a=textureLod(uAlpha,toUv(normalize(vP+sh*h*tz)),1.).r;
+          float a=WL(uAlpha,uAlpha2,toUv(normalize(vP+sh*h*tz)),1.).r;
           g*=1.-.55*a*smoothstep(.02,.15,cs);
         }
         gl_FragColor=vec4(g,1.);
@@ -495,7 +651,7 @@ if (CFG.layers) {
   cloudGeo = new THREE.SphereGeometry(1, 1024, 512);
   clouds = new THREE.Mesh(cloudGeo, new THREE.ShaderMaterial({ uniforms: U,
     transparent: true, depthWrite: false,
-    vertexShader: `${TER}${CHK}uniform float uExag,uZmax;uniform vec3 uSun;varying vec2 vUv;varying vec3 vN,vS,vV,vSv;
+    vertexShader: `${ANI}${TER}${CHK}uniform float uExag,uZmax;uniform vec3 uSun;varying vec2 vUv;varying vec3 vN,vS,vV,vSv;
       // cloud-top height above sea level, never below the ground under it (both exaggerated alike)
       float H(vec2 t){return max(CH(t)*uZmax*uExag,T(t));}
       void main(){vUv=uv;vN=normalize(position);float h=H(uv);
@@ -508,14 +664,14 @@ if (CFG.layers) {
         float lift=uTerr>0.?.0004:.0015;                  // small gap above the surface; smaller over terrain
         vec4 mv=modelViewMatrix*vec4(vN*(1.+lift+h),1.);vV=mv.xyz;vSv=normalMatrix*uSun;   // for the silver lining
         gl_Position=projectionMatrix*mv;}`,
-    fragmentShader: `${CHK}precision highp sampler3D;uniform sampler2D uAlpha,uLight;uniform sampler3D uNoise;uniform vec3 uSun;uniform float uExag;
+    fragmentShader: `${ANI}${CHK}precision highp sampler3D;uniform sampler2D uAlpha,uLight;uniform sampler3D uNoise;uniform vec3 uSun;uniform float uExag;
       varying vec2 vUv;varying vec3 vN,vS,vV,vSv;
       float fbm(vec3 p,float fw){           // 3 octaves of tileable noise; octaves finer than a pixel fade to their mean
         float n=0.,amp=.6;
         for(int i=0;i<3;i++){n+=amp*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5);p*=2.07;fw*=2.07;amp*=.5;}
         return clamp(.5+n*2.2,0.,1.);}
       void main(){
-        float a=texture2D(uAlpha,vUv).r; if(a<.01) discard;
+        float a=WT(uAlpha,uAlpha2,vUv).r; if(a<.01) discard;
         float hn=clamp(CH(vUv)*20./12.,0.,1.);                       // 0..1 over 0..12 km
         float cs=dot(vN,uSun), day=smoothstep(-.12,.10,cs);
         vec3 fn=normalize(vS);
@@ -526,7 +682,12 @@ if (CFG.layers) {
           gl_FragColor=vec4(mix(cn,cd,day),a); return;
         }
         // billows: noise fixed to the Earth (~30 km and finer) feathers the edges and bumps the tops
-        vec3 np=vN*26.; float n=fbm(np,length(fwidth(np))*8.);
+        vec3 np=vN*26.; float fw=length(fwidth(np))*8.;
+#ifdef ANIM
+        vec2 dd=FL(vUv); float n=mix(fbm(SPH(vUv-uF*dd)*26.,fw),fbm(SPH(vUv+(1.-uF)*dd)*26.,fw),uF);   // detail moves with the clouds
+#else
+        float n=fbm(np,fw);
+#endif
         a=clamp(a*(1.+(n-.5)*1.7*(1.-a)),0.,1.); if(a<.01) discard;
         float hb=(n-.5)*max(uExag,2.)*3e-5;
         vec3 dpx=dFdx(vN),dpy=dFdy(vN); float dhx=dFdx(hb),dhy=dFdy(hb);
@@ -534,7 +695,7 @@ if (CFG.layers) {
         if(abs(det)>1e-14) fn=normalize(abs(det)*fn-sign(det)*(dhx*r1+dhy*r2));
         // light: soft wrap-around sun, baked shadow from taller cloud and darker folds (both scale with Height x),
         // warm light near the terminator, sky fill, and a silver lining when looking toward the sun
-        vec3 L=texture2D(uLight,vUv).rgb; float hor=L.g*L.g*.3, cav=L.b*L.b*6.;
+        vec3 L=WT(uLight,uLight2,vUv).rgb; float hor=L.g*L.g*.3, cav=L.b*L.b*6.;
         float tanEl=cs/max(sqrt(1.-cs*cs),1e-3);
         float lit=smoothstep(-.06,.06,tanEl-uExag*hor);
         float ao=clamp(1.-.018*uExag*cav,.75,1.);
@@ -646,6 +807,8 @@ for (const [ra, dec, name] of SKY.names) label(name, S(ra, dec, R * 1.002).add(n
 
 // ---------------- City pin + zenith line
 const pinG = new THREE.Group(); world.add(pinG);
+// the zenith marks belong to the star map (hidden with it) but stay above the city while the map turns in animations
+const zen = new THREE.Group(); sky.add(zen);
 {
   const up = P(CFG.lat, CFG.lon, 1).normalize(), h = .07;
   const body = new THREE.Group();
@@ -659,10 +822,10 @@ const pinG = new THREE.Group(); world.add(pinG);
   // zenith line from the pin to the star map, and a ring where it meets the sky
   const zl = new THREE.Line(new THREE.BufferGeometry().setFromPoints([up.clone().multiplyScalar(1 + h + .03), up.clone().multiplyScalar(R)]),
     new THREE.LineDashedMaterial({ color: 0xff6b5e, dashSize: .03, gapSize: .02, transparent: true, opacity: .85 }));
-  zl.computeLineDistances(); sky.add(zl);
+  zl.computeLineDistances(); zen.add(zl);
   const ring = new THREE.Mesh(new THREE.RingGeometry(.035, .045, 48), new THREE.MeshBasicMaterial({ color: 0xff6b5e, side: THREE.DoubleSide, transparent: true, opacity: .9, depthWrite: false }));
-  ring.position.copy(up.clone().multiplyScalar(R)); ring.lookAt(0, 0, 0); sky.add(ring);
-  label('zenith', up.clone().multiplyScalar(R * 1.002), { size: .045, color: '#ff8a80', anchor: [-.35, .5] });
+  ring.position.copy(up.clone().multiplyScalar(R)); ring.lookAt(0, 0, 0); zen.add(ring);
+  label('zenith', up.clone().multiplyScalar(R * 1.002), { size: .045, color: '#ff8a80', anchor: [-.35, .5], group: zen });
 }
 
 pinG.traverse(o => o.renderOrder = 5); sky.traverse(o => o.renderOrder = 3);
@@ -718,7 +881,8 @@ function behindEarth(p, C = cam.position) {   // does the segment C -> p meet th
   if (disc <= 0) return false;
   const t = (-b - Math.sqrt(disc)) / (2 * a); return t > 0 && t < 1;
 }
-function starPoint(i, out) { return out.set(starPos[3 * i], starPos[3 * i + 1], starPos[3 * i + 2]); }
+function starLocal(i, out) { return out.set(starPos[3 * i], starPos[3 * i + 1], starPos[3 * i + 2]); }   // in the star map
+function starPoint(i, out) { return starLocal(i, out).applyQuaternion(sky.quaternion); }                  // Earth-fixed
 function toScreen(p) {             // -> [x, y] in CSS px, or null if behind the camera
   sv.copy(p).project(cam); if (sv.z > 1) return null;
   return [(sv.x + 1) / 2 * innerWidth, (1 - sv.y) / 2 * innerHeight];
@@ -822,6 +986,41 @@ $('go').onclick = () => { centreOnCity(); ctl.autoRotate = false; sp.textContent
 
 const rs = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); };
 addEventListener('resize', rs); rs(); centreOnCity();
+// ---------------- animation timeline (pages made with --animate): plays the satellite times in a loop
+const AN = { playing: true, ms: 0, hold: 0, spd: 1, t0: 0, t1: 0, rate: 0, cap: '' };
+if (ANIM) {
+  const fT = CFG.frames.map(f => Date.parse(f.iso)); AN.t0 = AN.ms = fT[0]; AN.t1 = fT[fT.length - 1];
+  const gaps = fT.slice(1).map((t, i) => t - fT[i]).sort((a, b) => a - b);
+  AN.rate = gaps[gaps.length >> 1] / 1.5;                // a typical satellite step every 1.5 s at 1x
+  const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: CFG.tz || 'UTC', day: 'numeric', month: 'short', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', hour12: true, timeZoneName: 'short' });
+  const parts = ms => Object.fromEntries(fmt.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  AN.label = ms => { const q = parts(ms); return `${q.hour}:${q.minute} ${(q.dayPeriod || '').toUpperCase()}`; };
+  const title = ms => { const q = parts(ms); return `${CFG.label} · ${q.day} ${q.month} ${q.year}, ${AN.label(ms)} ${q.timeZoneName}`; };
+  const tl = $('tl'), lab = $('tlab'), play = $('play'), h1 = document.querySelector('#cap h1');
+  AN.show = () => {
+    tl.value = Math.round((AN.ms - AN.t0) / (AN.t1 - AN.t0) * 1000);
+    const c = title(AN.ms); if (c !== AN.cap) { AN.cap = c; h1.textContent = c; lab.textContent = AN.label(AN.ms); }
+    play.textContent = AN.playing ? '❚❚' : '▶';
+  };
+  AN.set = ms => { AN.ms = Math.min(AN.t1, Math.max(AN.t0, ms)); animSet(AN.ms); AN.show(); };
+  AN.toggle = () => { AN.playing = !AN.playing; if (AN.playing && AN.ms >= AN.t1) AN.set(AN.t0); AN.hold = 0; AN.show(); };
+  AN.scrub = frac => { AN.playing = false; AN.hold = 0; AN.set(AN.t0 + frac * (AN.t1 - AN.t0)); };
+  AN.tick = dt => {                                      // pause 1.2 s on the last frame, then start over
+    if (!AN.playing) return;
+    if (AN.hold > 0) { if ((AN.hold -= dt) <= 0) AN.set(AN.t0); return; }
+    let m = AN.ms + dt * AN.rate * AN.spd; if (m >= AN.t1) { m = AN.t1; AN.hold = 1.2; }
+    AN.set(m);
+  };
+  play.onclick = AN.toggle;
+  tl.addEventListener('input', () => AN.scrub(tl.value / 1000));
+  $('spd').onchange = e => { AN.spd = +e.target.value; };
+  addEventListener('keydown', e => {
+    if (e.code === 'Space' && !/INPUT|SELECT|BUTTON|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); AN.toggle(); }
+  });
+  $('anim').hidden = false; AN.set(AN.t0);
+}
+
 // ---------------- WebXR: immersive VR in Meta Quest Browser and in Safari on Apple Vision Pro
 // Input comes straight from the XR session's select events, so the same code serves Quest controllers
 // ('tracked-pointer') and Vision Pro look-and-pinch ('transient-pointer', which exists only during a pinch).
@@ -856,7 +1055,7 @@ vrBtn.onclick = () => {
 };
 
 // in-world control panel (a canvas texture on a plane)
-const PW = 1024, PH = 606, pcv = document.createElement('canvas'); pcv.width = PW; pcv.height = PH;
+const PW = 1024, PH = ANIM ? 718 : 606, pcv = document.createElement('canvas'); pcv.width = PW; pcv.height = PH;
 const ptex = new THREE.CanvasTexture(pcv); ptex.colorSpace = THREE.SRGBColorSpace;
 const panel = new THREE.Mesh(new THREE.PlaneGeometry(.5, .5 * PH / PW), new THREE.MeshBasicMaterial({ map: ptex, alphaTest: .5 }));
 panel.visible = false; sc.add(panel);
@@ -878,11 +1077,16 @@ const BTN = [
   ['Face ' + CFG.label, null, () => { XR.placed = false; }, null, 3, 3],
 ].map(([text, on, act, dis, col, row]) => ({ text, on, act, dis, ...cell(col, row) }));
 BTN.push({ text: 'Exit VR', act: () => XR.session && XR.session.end(), x: PW - 230, y: 22, w: 206, h: 72 });
+if (ANIM) BTN.push({ text: 'Play', label: () => AN.playing ? 'Pause' : 'Play', on: () => AN.playing, act: () => AN.toggle(), ...cell(0, 4) });
 // Height × slider (row 3): drag along the track with a pinch or trigger; drives the page's own slider
 const SL = { x: 24, y: 374, w: PW - 48, h: 96, x0: 310, x1: PW - 60, min: 1, max: 60,
   dis: () => !CFG.layers || $('oExag').disabled, get: () => +$('oExag').value };
-function sliderTo(x) {
-  const t = Math.min(1, Math.max(0, (x - SL.x0) / (SL.x1 - SL.x0))), v = Math.round(SL.min + t * (SL.max - SL.min));
+// time slider (row 4, animations only): drag to any moment; pauses playback
+const TS = { x: 274, y: 598, w: PW - 298, h: 96, x0: 310, x1: PW - 60, dis: () => false };
+function sliderTo(x, sl = SL) {
+  const t = Math.min(1, Math.max(0, (x - sl.x0) / (sl.x1 - sl.x0)));
+  if (sl === TS) { AN.scrub(t); drawPanel(); return; }
+  const v = Math.round(SL.min + t * (SL.max - SL.min));
   if (v !== SL.get()) { $('oExag').value = v; $('oExag').dispatchEvent(new Event('input')); drawPanel(); }
 }
 function drawPanel() {
@@ -900,7 +1104,7 @@ function drawPanel() {
     g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 16); g.fill();
     if (on && !dis) { g.fillStyle = '#9fe0ff'; g.fillRect(b.x + 18, b.y + b.h - 14, b.w - 36, 5); }
     g.fillStyle = dis ? '#556070' : '#fff'; g.font = '500 30px system-ui,sans-serif';
-    g.fillText(b.text, b.x + b.w / 2, b.y + b.h / 2 - 2, b.w - 16);
+    g.fillText(b.label ? b.label() : b.text, b.x + b.w / 2, b.y + b.h / 2 - 2, b.w - 16);
   }
   { // slider: value box, track, filled part, knob
     const dis = SL.dis(), v = SL.get(), t = (v - SL.min) / (SL.max - SL.min), hov = XR.hover === SL && !dis, cy = SL.y + SL.h / 2;
@@ -913,6 +1117,15 @@ function drawPanel() {
     g.strokeStyle = dis ? '#2a3442' : '#4fb3e8'; g.beginPath(); g.moveTo(SL.x0, cy); g.lineTo(kx, cy); g.stroke();
     g.fillStyle = dis ? '#556070' : hov ? '#ffffff' : '#cfe8ff'; g.beginPath(); g.arc(kx, cy, hov ? 30 : 26, 0, 6.2832); g.fill();
   }
+  if (ANIM) { // time: track, played part, knob with the local time above it
+    const t = (AN.ms - AN.t0) / (AN.t1 - AN.t0), hov = XR.hover === TS, cy = TS.y + TS.h / 2 + 12, kx = TS.x0 + (TS.x1 - TS.x0) * t;
+    g.lineCap = 'round'; g.lineWidth = 14;
+    g.strokeStyle = '#1d3a5a'; g.beginPath(); g.moveTo(TS.x0, cy); g.lineTo(TS.x1, cy); g.stroke();
+    g.strokeStyle = '#e8b04f'; g.beginPath(); g.moveTo(TS.x0, cy); g.lineTo(kx, cy); g.stroke();
+    g.fillStyle = hov ? '#ffffff' : '#ffe2a8'; g.beginPath(); g.arc(kx, cy, hov ? 28 : 24, 0, 6.2832); g.fill();
+    g.fillStyle = '#ffe2a8'; g.font = '500 26px system-ui,sans-serif';
+    g.fillText(AN.label(AN.ms), Math.min(TS.x1 - 50, Math.max(TS.x0 + 50, kx)), TS.y + 14, 160);
+  }
   g.textAlign = 'left'; ptex.needsUpdate = true;
 }
 const rc = new THREE.Raycaster();
@@ -920,7 +1133,7 @@ function panelHit(o, d) {          // -> { b: button or null, dist } when the ra
   if (!panel.visible) return null;
   rc.set(o, d); const h = rc.intersectObject(panel)[0]; if (!h) return null;
   const x = h.uv.x * PW, y = (1 - h.uv.y) * PH;
-  return { b: [...BTN, SL].find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance, x, y };
+  return { b: [...BTN, SL, ...(ANIM ? [TS] : [])].find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance, x, y };
 }
 function rayOf(pose, o, d) {
   const p = pose.transform.position, q = pose.transform.orientation;
@@ -977,7 +1190,7 @@ function onSelStart(e) {
   const o = V(), d = V(); rayOf(rp, o, d);
   const ph = panelHit(o, d);
   if (ph) {                                    // on the panel: press a button, never turn the globe
-    if (ph.b === SL) { if (!SL.dis()) { sliderTo(ph.x); XR.drags.set(src, { ui: true, slider: true }); return; } }
+    if (ph.b === SL || (ANIM && ph.b === TS)) { if (!ph.b.dis()) { sliderTo(ph.x, ph.b); XR.drags.set(src, { ui: true, slider: ph.b }); return; } }
     else if (ph.b && !(ph.b.dis && ph.b.dis())) { ph.b.act(); drawPanel(); }
     XR.drags.set(src, { ui: true }); return;
   }
@@ -1061,7 +1274,7 @@ function pickStarXR(o, d) {
     if (score < bs) { bs = score; best = i; }
   }
   if (best < 0) return;
-  const [, , mag, , name, des] = SKY.stars[best], p = starPoint(best, V());
+  const [, , mag, , name, des] = SKY.stars[best], p = starLocal(best, V());
   const txt = (name || des || 'star') + (name && des ? ' (' + des + ')' : '') + '  ·  mag ' + mag.toFixed(1).replace('-', '−');
   const sp = label(txt, p.clone().multiplyScalar(1.004), { size: .1, color: '#ffe9a8', group: sky, fade: false, bold: true, anchor: [-.06, .5] });
   sp.renderOrder = 7;
@@ -1101,9 +1314,10 @@ function xrFrame(frame, dt) {
   }
   if (hov !== XR.hover) { XR.hover = hov; drawPanel(); }
   // grabs: one hand turns the globe as if holding its surface; two hands resize it
-  for (const [src, g] of XR.drags) if (g.slider) {     // dragging the Height × slider
+  if (ANIM && AN.playing && performance.now() - (XR.drawn || 0) > 200) { XR.drawn = performance.now(); drawPanel(); }   // time display
+  for (const [src, g] of XR.drags) if (g.slider) {     // dragging the Height × or time slider
     const rp = frame.getPose(src.targetRaySpace, ref);
-    if (rp) { rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph) sliderTo(ph.x); }
+    if (rp) { rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph) sliderTo(ph.x, g.slider); }
   }
   const act = [];
   for (const [src, g] of XR.drags) if (!g.ui) { g.cur = handle(src, frame, ref, g.d0, g.cur || V()); if (g.cur) act.push(g); }
@@ -1131,11 +1345,12 @@ function xrFrame(frame, dt) {
     const a = age < 5000 ? 1 : 1 - (age - 5000) / 1000; pk.sp.material.opacity = a; pk.rg.material.opacity = a; pk.rg.lookAt(eye);
   }
 }
-window.globe = { XR, holder, world, panel, BTN, SL, pickStarXR, cam, ctl, U };   // handle for debugging in the headset's console
+window.globe = { XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U };   // handle for debugging in the headset's console
 
 const tmp = new THREE.Vector3(), cpos = new THREE.Vector3(), clock = new THREE.Clock();
 r.setAnimationLoop((t, frame) => {
   const dt = Math.min(clock.getDelta(), .1);
+  if (ANIM) AN.tick(dt);
   if (XR.session && frame) xrFrame(frame, dt);
   else {
     ctl.update();
@@ -1146,16 +1361,18 @@ r.setAnimationLoop((t, frame) => {
   // star and constellation names fade on the far side of the sky, seen from the viewer (Earth-fixed frame)
   if (XR.session) r.xr.getCamera().getWorldPosition(cpos); else cpos.copy(cam.position);
   world.updateMatrixWorld(); world.worldToLocal(cpos); cpos.normalize();
-  for (const s of labels) { tmp.copy(s.position).normalize(); s.material.opacity = Math.max(.12, Math.min(1, (tmp.dot(cpos) + .15) / .5)); }
+  for (const s of labels) { tmp.copy(s.position); if (s.parent === sky || s.parent === cons) tmp.applyQuaternion(sky.quaternion); tmp.normalize(); s.material.opacity = Math.max(.12, Math.min(1, (tmp.dot(cpos) + .15) / .5)); }
   r.render(sc, cam);
 });
 </script>
 <img id="earth" hidden alt="" src="__TEX__"><img id="calpha" hidden alt="" src="__ALPHA__"><img id="cheight" hidden alt="" src="__HEIGHT__"><img id="csoft" hidden alt="" src="__SOFT__"><img id="clight" hidden alt="" src="__LIGHT__">
+__FRAMES__
 </body></html>"""
 page = (page.replace("__TITLE__", html.escape(title)).replace("__SUB__", html.escape(sub))
             .replace("__CFG__", safe(json.dumps(cfg, ensure_ascii=False)))
             .replace("__SKY__", safe(sky))
             .replace("__DEMCREDIT__", html.escape(dem_credit)).replace("__DEM__", dem_b64)
+            .replace("__FRAMES__", frame_imgs)
             .replace("__THREE__", "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js" if cdn == "1" else js(vendor / "three.module.min.js"))
             .replace("__ORBIT__", "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js" if cdn == "1" else js(vendor / "OrbitControls.js"))
             .replace("__TEX__", "data:image/jpeg;base64," + base64.b64encode(raw).decode())
