@@ -54,6 +54,12 @@ About 200 cities are built in (`cities.py`), with time zones and Turkish spellin
 `python3 -m pip install timezonefinder`. The globe pins and centres on that city; override with `-c NAME`
 or `-p LAT,LON,LABEL`.
 
+## Cloud rendering experiments
+
+[`experiments/`](experiments/) holds six candidate ways to draw 3D clouds from the satellite layers (height field, shells, two ray
+marchers, a baked volume, billboards), each as a small program that turns a cloud PNG into a WebGL2 page, with result pictures
+and a write-up: [experiments/cloud_experiment_results.pdf](experiments/cloud_experiment_results.pdf).
+
 ## Animation: the last few hours
 
 ```bash
