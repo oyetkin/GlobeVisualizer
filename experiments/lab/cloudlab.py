@@ -87,7 +87,8 @@ __EXPERIMENT__
 """
 
 
-def main(make_file, title, about, refs, defaults=None):
+def main(make_file, title, about, refs, defaults=None, parts=None):
+    """parts: folders of other experiments to combine; the page then runs lab/overlay.js with them (see 07-09)."""
     exp = pathlib.Path(make_file).resolve().parent
     ap = argparse.ArgumentParser(description=f"{title}: cloud PNG -> self-contained HTML5 page")
     ap.add_argument("cloud_png"); ap.add_argument("-o", "--out")
@@ -105,12 +106,17 @@ def main(make_file, title, about, refs, defaults=None):
     cfg = dict(exp=exp.name, name=meta["name"], widthKm=min(alpha.shape) * meta["km_per_px"], zmaxKm=meta["zmax_m"] / 1000, maxTop=max_top,
                sunAz=meta["sun_az"], sunEl=meta["sun_el"], exag=a.exag, hasGround=bool(ground), **(defaults or {}))
     where = f"{meta['name']}" + (f" · {meta['time']}" if meta["time"] else "") + f" · {cfg['widthKm']:.0f} km across"
+    if parts:        # collect the parts' experiments without starting them, then run the overlay
+        script = ("Lab.capture = true;\n" + "\n".join((exp.parent / p / "experiment.js").read_text(encoding="utf-8") for p in parts)
+                  + "\nLab.capture = false;\n" + (LAB / "overlay.js").read_text(encoding="utf-8"))
+    else:
+        script = (exp / "experiment.js").read_text(encoding="utf-8")
     page = (PAGE.replace("__TITLE__", title).replace("__SHORT__", exp.name.replace("_", " ")).replace("__SUB__", where)
             .replace("__ABOUT__", about).replace("__REFS__", refs)
             .replace("__MAPS__", data_uri(Image.fromarray(maps, "RGB"), "PNG")).replace("__GROUND__", ground)
             .replace("__CFG__", json.dumps(cfg))
             .replace("__VIEWER__", (LAB / "viewer.js").read_text(encoding="utf-8"))
-            .replace("__EXPERIMENT__", (exp / "experiment.js").read_text(encoding="utf-8")))
+            .replace("__EXPERIMENT__", script))
     out = pathlib.Path(a.out) if a.out else pathlib.Path(f"{src.stem}_{exp.name}.html")
     out.write_text(page, encoding="utf-8")
     print(f"wrote {out}  ({len(page) / 1e3:.0f} kB)")

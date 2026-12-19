@@ -7,11 +7,11 @@ Lab.run({
     this.prog = lab.program(lab.COMMON + `layout(location=0) in vec4 aP; layout(location=1) in float aA; uniform vec3 uRight, uUp; out vec2 vQ; out vec4 vC; out vec3 vW;
       void main(){ vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.; vQ = q; vW = aP.xyz + (uRight * q.x + uUp * q.y) * aP.w;
         vC = vec4(tonemap(bakedLight(texture(uVol, volUVW(aP.xyz)), dot(normalize(aP.xyz - uCam), uSun))), aA); gl_Position = uVP * vec4(vW, 1.); }`,
-      lab.COMMON + `in vec2 vQ; in vec4 vC; in vec3 vW; out vec4 o;
+      lab.COMMON + `in vec2 vQ; in vec4 vC; in vec3 vW; uniform float uGain; out vec4 o;
       void main(){ float r2 = dot(vQ, vQ); if (r2 > 1.) discard;
         float a = vC.a * exp(-3. * r2) * (1. - r2);
         if (uDetail > 0.) { float e = texture(uNoise, vW * uNoiseF * 3.9 + .37).g * uDetail * .7; a = clamp((a - e * .5) / (1. - e * .5), 0., 1.); }
-        o = vec4(vC.rgb * a, a); }`, 'billboards');
+        a *= uGain; o = vec4(vC.rgb * a, a); }`, 'billboards');
     this.vao = gl.createVertexArray(); this.buf = gl.createBuffer(); gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 20, 0); gl.vertexAttribDivisor(0, 1);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 20, 16); gl.vertexAttribDivisor(1, 1); gl.bindVertexArray(null);
@@ -44,8 +44,8 @@ Lab.run({
       for (let i = 0; i < n; i++) sorted.set(pts.subarray(order[i] * 5, order[i] * 5 + 5), i * 5);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buf); gl.bufferData(gl.ARRAY_BUFFER, sorted, gl.DYNAMIC_DRAW); this.ready = true;
     }
-    lab.drawGround();
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(p); lab.common(p);
+    if (!lab.overlay) lab.drawGround();                                     // in an overlay page the other experiment has drawn the scene
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(p); lab.common(p); gl.uniform1f(p.u('uGain'), lab.spriteGain ?? 1);
     gl.uniform3fv(p.u('uRight'), right); gl.uniform3f(p.u('uUp'), -up[0], -up[1], -up[2]);
     gl.bindVertexArray(this.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.n); gl.bindVertexArray(null); gl.disable(gl.BLEND);
     document.querySelector('#cap span').dataset.n = this.n;

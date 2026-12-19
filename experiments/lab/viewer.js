@@ -205,7 +205,7 @@ function common(p) {
   const low = Math.min(1, Math.max(0, P.el / 25)), k = 4 * Math.PI * 1.05;                 // warmer, weaker sun near the horizon
   gl.uniform3f(p.u('uSunCol'), k, k * (.72 + .24 * low), k * (.5 + .4 * low)); gl.uniform3f(p.u('uSky'), .13, .19, .31);
   gl.uniform2f(p.u('uRes'), canvas.width, canvas.height);
-  gl.uniform1f(p.u('uHK'), S.hk); gl.uniform1f(p.u('uYMax'), S.ymax); gl.uniform1f(p.u('uSigma'), P.sigma); gl.uniform1f(p.u('uErode'), P.erode); gl.uniform1f(p.u('uDetail'), P.detail);
+  gl.uniform1f(p.u('uHK'), S.hk); gl.uniform1f(p.u('uYMax'), S.ymax); gl.uniform1f(p.u('uSigma'), P.sigma * lab.sigmaScale); gl.uniform1f(p.u('uErode'), P.erode); gl.uniform1f(p.u('uDetail'), P.detail);
   gl.uniform1f(p.u('uNoiseF'), P.nf); gl.uniform1f(p.u('uHasGround'), groundTex ? 1 : 0); gl.uniform1f(p.u('uExposure'), P.expo); gl.uniform1f(p.u('uFrame'), STILL ? 0 : S.frame % 64);
   gl.uniform1i(p.u('uSteps'), P.steps | 0);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, mapsTex); gl.uniform1i(p.u('uMaps'), 0);
@@ -252,6 +252,8 @@ async function run(exp) {
   const loop = t => { if (P.spin) { cam.yaw += .002; moved = true; } meter(t, draw); requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
 }
-lab.run = e => run(e).catch(err => fail(String(err && err.stack || err)));
+// while lab.capture is set, experiments are collected in lab.parts instead of started, so an overlay page can combine them
+lab.parts = []; lab.capture = false; lab.sigmaScale = 1; lab.overlay = false;
+lab.run = e => lab.capture ? lab.parts.push(e) : run(e).catch(err => fail(String(err && err.stack || err)));
 return lab;
 })();
