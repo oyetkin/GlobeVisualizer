@@ -10,6 +10,8 @@ html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 sy
 #ui{position:fixed;top:12px;right:12px;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 #anim{position:fixed;top:12px;left:12px;display:flex;align-items:center;gap:10px;background:rgba(8,16,30,.8);padding:7px 12px;border-radius:12px;font:500 14px system-ui,sans-serif;color:#fff;z-index:3}
 #anim[hidden]{display:none}#anim input{width:min(34vw,380px);accent-color:#4fb3e8}#anim #tlab{min-width:4.6em;font-variant-numeric:tabular-nums}
+#fps{position:fixed;top:12px;left:12px;background:rgba(8,16,30,.8);padding:5px 10px;border-radius:10px;font:600 14px ui-monospace,Menlo,monospace;z-index:3;pointer-events:none}
+#anim:not([hidden])~#fps{top:66px}#fps[hidden]{display:none}
 #anim select{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:4px 6px;font:inherit}#play{min-width:2.6em}
 #btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 button{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:0 14px;min-height:44px;font:inherit;cursor:pointer}
@@ -39,6 +41,7 @@ body.explore #c{cursor:crosshair}
 <canvas id="c"></canvas><div id="load">loading…</div><div id="tip" hidden></div>
 <div id="cap"><h1>İzmir · 24 Jul 2024, 12:00 PM +03</h1><div>24 Jul 2024, 09:00 UTC · 3D cloud tops from NOAA satellites + GFS · stars placed for this moment</div><small><span id="exnote"></span>Star map seen from outside the celestial sphere, so constellations appear mirror-reversed. Star data: d3-celestial. Terrain: ETOPO1 (NOAA), 10′ grid by Fatiando a Terra (CC-BY 4.0).</small></div>
 <div id="anim" hidden><button id="play" title="Play / pause (space)">❚❚</button><input id="tl" type="range" min="0" max="1000" value="0" aria-label="Time"><span id="tlab"></span><select id="spd" title="Speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
+<div id="fps" hidden></div>
 <div id="ui">
   <div id="btns"><button id="vr" disabled title="Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR">VR: use a headset</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
   <div id="opts">
@@ -47,6 +50,7 @@ body.explore #c{cursor:crosshair}
     <label><input type="checkbox" id="oExp"> Explore stars</label>
     <label><input type="checkbox" id="oPin" checked> City pin</label>
     <label><input type="checkbox" id="oGrid"> Lat/lon grid</label>
+    <label title="Frames per second (also on the VR panel's FPS button); add ?fps=1 to the address to start with it on"><input type="checkbox" id="oFps"> Frame rate</label>
     <div id="cl" hidden><hr>
       <label><input type="checkbox" id="oCld" checked> Clouds</label>
       <label><input type="checkbox" id="o3d" checked> 3D cloud tops</label>
@@ -113,6 +117,8 @@ const ANIM = !!(CFG.layers && CFG.frames && CFG.frames.length > 1);
 const earthGeo = new THREE.SphereGeometry(1, 256, 128);
 let earthGeoT = null, earthGeoTX = null, cloudGeo = null, cloudGeoXR = null;
 const shells = []; let shellGeo = null, shellGeoXR = null, depthOn = false;
+// automatic quality in VR: depth layers step 2 -> 1 -> 0 while the headset misses its frame rate, and back up when it recovers
+const XQ = { layers: 2, low: 0, good: 0, grace: 0, upWait: 6, lastUp: -1e9 };
 if (CFG.layers) {
   // textures are used as stored (sRGB values in, sRGB values out), so no colour-space conversion
   tex.colorSpace = THREE.NoColorSpace;
@@ -244,16 +250,28 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
       uniform float uS;varying vec3 vNv;
       // inner layers: darker deeper down; faint seen from above (the top keeps the measured opacity), denser edge-on
       #define SHADE(c) ((c)*mix(.6,.94,uS))
+#ifdef LITE
+      // VR: only where the cloud is seen at an angle (from straight above these layers barely show anyway)
+      #define SHA(a) ((a)*.42*vE)
+#else
       #define SHA(a) ((a)*.42*mix(.15,1.,smoothstep(.2,.8,1.-abs(dot(normalize(vV),normalize(vNv))))))
+#endif
 #else
       #define SHADE(c) (c)
       #define SHA(a) (a)
 #endif
+#ifndef LITE
       float fbm(vec3 p,float fw){           // 3 octaves of tileable noise; octaves finer than a pixel fade to their mean
         float n=0.,amp=.6;
         for(int i=0;i<3;i++){n+=amp*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5);p*=2.07;fw*=2.07;amp*=.5;}
         return clamp(.5+n*2.2,0.,1.);}
+#else
+      float fbm(vec3 p,float fw){return clamp(.5+1.32*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5),0.,1.);}   // one octave
+#endif
       void main(){
+#ifdef LITE
+        float vE=smoothstep(.2,.8,1.-abs(dot(normalize(vV),normalize(vNv)))); if(vE<.02) discard;
+#endif
         float a=WT(uAlpha,uAlpha2,vUv).r; if(a<.01) discard;
         float hn=clamp(CH(vUv)*20./12.,0.,1.);                       // 0..1 over 0..12 km
         float cs=dot(vN,uSun), day=smoothstep(-.12,.10,cs);
@@ -272,10 +290,12 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
         float n=fbm(np,fw);
 #endif
         a=clamp(a*(1.+(n-.5)*1.7*(1.-a)),0.,1.); if(a<.01) discard;
+#ifndef LITE
         float hb=(n-.5)*max(uExag,2.)*3e-5;
         vec3 dpx=dFdx(vN),dpy=dFdy(vN); float dhx=dFdx(hb),dhy=dFdy(hb);
         vec3 r1=cross(dpy,fn),r2=cross(fn,dpx); float det=dot(dpx,r1);
         if(abs(det)>1e-14) fn=normalize(abs(det)*fn-sign(det)*(dhx*r1+dhy*r2));
+#endif
         // light: soft wrap-around sun, baked shadow from taller cloud and darker folds (both scale with Height x),
         // warm light near the terminator, sky fill, and a silver lining when looking toward the sun
         vec3 L=WT(uLight,uLight2,vUv).rgb; float hor=L.g*L.g*.3, cav=L.b*L.b*6.;
@@ -285,15 +305,20 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
         float wrap=clamp((dot(fn,uSun)+.5)/1.5,0.,1.);
         vec3 sunC=mix(vec3(1.,.70,.48),vec3(1.,.985,.96),smoothstep(.02,.28,cs));
         vec3 cd=(sunC*(.14+.74*wrap*lit)+vec3(.55,.63,.78)*.2)*ao*(.9+.1*hn);
+#ifndef LITE
         float mu=dot(normalize(vV),normalize(vSv));
         cd+=sunC*(.64/pow(1.36-1.2*mu,1.5))*.08*(1.-.7*a)*lit*smoothstep(0.,.12,cs);
+#endif
         gl_FragColor=vec4(SHADE(mix(cn,cd,day)),SHA(a));
       }` }));
   clouds.renderOrder = 1; world.add(clouds);
   // cloud depth: the same shaders with SHELL defined, one mesh per layer, drawn bottom-up before the top surface
+  // in VR the layers use a lighter version of the shader (LITE): one noise octave, no bump or silver lining
+  const shellMat = lite => new THREE.ShaderMaterial({ uniforms: { ...U, uS: { value: 0 } }, transparent: true, depthWrite: false,
+    vertexShader: '#define SHELL\n' + clouds.material.vertexShader,
+    fragmentShader: (lite ? '#define SHELL\n#define LITE\n' : '#define SHELL\n') + clouds.material.fragmentShader });
   for (let i = 0; i < 4; i++) {
-    const m = new THREE.Mesh(cloudGeo, new THREE.ShaderMaterial({ uniforms: { ...U, uS: { value: 0 } }, transparent: true, depthWrite: false,
-      vertexShader: '#define SHELL\n' + clouds.material.vertexShader, fragmentShader: '#define SHELL\n' + clouds.material.fragmentShader }));
+    const m = new THREE.Mesh(cloudGeo, shellMat(false)); m.userData.full = m.material; if (i < 2) m.userData.lite = shellMat(true);
     m.visible = false; m.renderOrder = .5 + i * .1; world.add(m); shells.push(m);
   }
 } else {
@@ -306,11 +331,13 @@ function setMeshes() {          // finer Earth mesh only while terrain is shown;
   earthMesh.geometry = !ter ? earthGeo
     : inXR ? (earthGeoTX ||= new THREE.SphereGeometry(1, 384, 192)) : (earthGeoT ||= new THREE.SphereGeometry(1, 768, 384));
   clouds.geometry = inXR ? (cloudGeoXR ||= new THREE.SphereGeometry(1, 384, 192)) : cloudGeo;   // ~150k triangles, not ~1M
-  const n = inXR ? 2 : 4;                         // cloud depth: 4 layers on a screen, 2 in VR (lighter meshes too)
+  const n = inXR ? XQ.layers : 4;                 // cloud depth: 4 layers on a screen, up to 2 in VR (lighter meshes and shader)
   shells.forEach((m, i) => {
+    m.material = inXR && m.userData.lite ? m.userData.lite : m.userData.full;
     m.visible = depthOn && i < n; m.material.uniforms.uS.value = (i + 1) / (n + 1);
     m.geometry = inXR ? (shellGeoXR ||= new THREE.SphereGeometry(1, 256, 128)) : (shellGeo ||= new THREE.SphereGeometry(1, 512, 256));
   });
+  XQ.grace = 1.5;                                 // ignore the frame rate briefly: a shader may be compiling
 }
 // ground height (m) at lat/lon from the decoded DEM, bilinear
 function demAt(lat, lon) {
@@ -434,7 +461,8 @@ if (CFG.layers) {
     U.uExag.value = d3 ? e : 0; U.uTerr.value = ter ? e : 0; $('exv').textContent = e;
     const soft = CFG.soft && $('oSoft').checked; U.uSoftOn.value = soft ? 1 : 0;
     $('o3d').disabled = $('oShd').disabled = $('oSoft').disabled = !on; $('oExag').disabled = !((on && d3) || ter);
-    $('oStack').disabled = !on || !d3; depthOn = on && d3 && $('oStack').checked;
+    const wasDepth = depthOn; $('oStack').disabled = !on || !d3; depthOn = on && d3 && $('oStack').checked;
+    if (depthOn && !wasDepth) XQ.layers = 2;           // switched on by hand: start again from full depth
     pinG.position.copy(P(CFG.lat, CFG.lon, ter ? demAt(CFG.lat, CFG.lon) / 6371000 * e : 0));   // pin stands on the ground
     setMeshes();
     const what = [on && d3 && 'cloud heights', ter && 'terrain'].filter(Boolean).join(' and ');
@@ -670,10 +698,11 @@ const BTN = [
   ['Constellations', () => $('oCons').checked, () => flip('oCons', 'change'), () => !$('oStars').checked, 2, 1, cell5],
   ['Lat/lon grid', () => $('oGrid').checked, () => flip('oGrid', 'change'), null, 3, 1, cell5],
   ['City pin', () => $('oPin').checked, () => flip('oPin', 'change'), null, 4, 1, cell5],
-  ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }, null, 0, 3, cell],
-  ['Size −', null, () => setScale(XR.scale / 1.25), null, 1, 3, cell],
-  ['Size +', null, () => setScale(XR.scale * 1.25), null, 2, 3, cell],
-  ['Face ' + CFG.label, null, () => { XR.placed = false; }, null, 3, 3, cell],
+  ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }, null, 0, 3, cell5],
+  ['Size −', null, () => setScale(XR.scale / 1.25), null, 1, 3, cell5],
+  ['Size +', null, () => setScale(XR.scale * 1.25), null, 2, 3, cell5],
+  ['Face ' + CFG.label, null, () => { XR.placed = false; }, null, 3, 3, cell5],
+  ['FPS', () => $('oFps').checked, () => flip('oFps', 'change'), null, 4, 3, cell5],
 ].map(([text, on, act, dis, col, row, at]) => ({ text, on, act, dis, ...at(col, row) }));
 BTN.push({ text: 'Exit VR', act: () => XR.session && XR.session.end(), x: PW - 230, y: 22, w: 206, h: 72 });
 if (ANIM) BTN.push({ text: 'Play', label: () => AN.playing ? 'Pause' : 'Play', on: () => AN.playing, act: () => AN.toggle(), ...cell(0, 4) });
@@ -727,6 +756,47 @@ function drawPanel() {
   }
   g.textAlign = 'left'; ptex.needsUpdate = true;
 }
+// frame rate: a corner box on a screen; in VR a small readout just above the panel
+const FPS = { on: false, n: 0, t0: 0, fps: 0, ms: 0 }, fcv = document.createElement('canvas'); fcv.width = 512; fcv.height = 128;
+const ftex = new THREE.CanvasTexture(fcv); ftex.colorSpace = THREE.SRGBColorSpace;
+const fpsMesh = new THREE.Mesh(new THREE.PlaneGeometry(.2, .05), new THREE.MeshBasicMaterial({ map: ftex, transparent: true }));
+fpsMesh.position.set(.25 - .1, .25 * PH / PW + .032, .001); fpsMesh.visible = false; panel.add(fpsMesh);
+const fpsTarget = () => XR.session ? (XR.session.frameRate || 72) : 60;
+function fpsSync() {
+  FPS.on = $('oFps').checked; $('fps').hidden = !FPS.on || !!XR.session; fpsMesh.visible = FPS.on && !!XR.session;
+  if (FPS.on) showFps(); if (panel.visible) drawPanel();
+}
+function showFps() {
+  const f = FPS.fps, q = f / fpsTarget(), col = !f ? '#cfe8ff' : q >= .95 ? '#7ee08a' : q >= .8 ? '#ffc35a' : '#ff6b6b';
+  const txt = f ? `${Math.round(f)} fps · ${FPS.ms.toFixed(1)} ms` : '… fps';
+  if (!XR.session) { const e = $('fps'); e.textContent = txt; e.style.color = col; return; }
+  const g = fcv.getContext('2d'); g.clearRect(0, 0, 512, 128);
+  g.fillStyle = 'rgba(8,16,30,.85)'; g.beginPath(); g.roundRect(2, 2, 508, 124, 22); g.fill();
+  g.textBaseline = 'middle'; g.textAlign = 'left';
+  g.fillStyle = col; g.font = '600 44px ui-monospace,Menlo,monospace'; g.fillText(txt, 22, 42, 470);
+  g.fillStyle = '#8fa6c0'; g.font = '28px system-ui,sans-serif';
+  g.fillText(!depthOn ? `Depth off · target ${Math.round(fpsTarget())} Hz`
+    : `Depth: ${XQ.layers ? XQ.layers + (XQ.layers > 1 ? ' layers' : ' layer') : 'paused'} (auto) · target ${Math.round(fpsTarget())} Hz`, 22, 96, 470);
+  ftex.needsUpdate = true;
+}
+function autoQuality(s) {
+  if (!XR.session || !depthOn) return;
+  if (XQ.grace > 0) { XQ.grace -= s; XQ.low = XQ.good = 0; return; }
+  const tgt = fpsTarget(), now = performance.now() / 1000;
+  if (FPS.fps < tgt * .9) { XQ.good = 0; XQ.low += s; } else if (FPS.fps >= tgt * .97) { XQ.low = 0; XQ.good += s; } else XQ.low = XQ.good = 0;
+  if (XQ.low >= 2 && XQ.layers > 0) {                    // missing frames for 2 s: one layer fewer
+    if (now - XQ.lastUp < 4) XQ.upWait = Math.min(60, XQ.upWait * 2);   // the last step up didn't hold: wait longer next time
+    XQ.layers--; XQ.low = 0; setMeshes();
+  } else if (XQ.good >= XQ.upWait && XQ.layers < 2) { XQ.layers++; XQ.good = 0; XQ.lastUp = now; setMeshes(); }
+}
+function fpsTick(t) {                                    // t: frame time in ms (the headset's own timing in VR)
+  FPS.n++; if (!FPS.t0) { FPS.t0 = t; FPS.n = 0; return; }
+  const el = t - FPS.t0; if (el < 500) return;
+  FPS.fps = FPS.n * 1000 / el; FPS.ms = el / FPS.n; FPS.n = 0; FPS.t0 = t;
+  autoQuality(el / 1000); if (FPS.on) showFps();
+}
+$('oFps').checked = new URLSearchParams(location.search).get('fps') === '1';
+$('oFps').addEventListener('change', fpsSync); fpsSync();
 const rc = new THREE.Raycaster();
 function panelHit(o, d) {          // -> { b: button or null, dist } when the ray meets the panel, else null
   if (!panel.visible) return null;
@@ -766,7 +836,8 @@ function startXR(s) {
   s.addEventListener('end', endXR);
   s.addEventListener('selectstart', onSelStart); s.addEventListener('selectend', onSelEnd);
   s.addEventListener('inputsourceschange', e => { for (const src of e.removed) { XR.drags.delete(src); dropRay(src); dropHand(src); } });
-  inXR = true; setMeshes();
+  XQ.layers = 2; XQ.upWait = 6; XQ.lastUp = -1e9; FPS.t0 = 0;
+  inXR = true; setMeshes(); XQ.grace = 3; fpsSync();
   starMat.uniforms.uPx.value = .5; starMat.uniforms.uK.value = .35;
   vrBtn.textContent = 'Exit VR';
   return r.xr.setSession(s);
@@ -778,7 +849,7 @@ function endXR() {
   while (XR.picks.length) dropPick(XR.picks.pop());
   holder.position.set(0, 0, 0); holder.quaternion.identity(); holder.scale.setScalar(1); holder.visible = true;
   world.rotation.set(0, 0, 0); panel.visible = false;
-  inXR = false; setMeshes();
+  inXR = false; setMeshes(); FPS.t0 = 0; fpsSync();
   starMat.uniforms.uPx.value = r.getPixelRatio(); starMat.uniforms.uK.value = 1;
   vrBtn.textContent = 'Enter VR'; rs(); centreOnCity();
 }
@@ -944,11 +1015,11 @@ function xrFrame(frame, dt) {
     const a = age < 5000 ? 1 : 1 - (age - 5000) / 1000; pk.sp.material.opacity = a; pk.rg.material.opacity = a; pk.rg.lookAt(eye);
   }
 }
-window.globe = { XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U };   // handle for debugging in the headset's console
+window.globe = { XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh };   // handle for debugging in the headset's console
 
 const tmp = new THREE.Vector3(), cpos = new THREE.Vector3(), clock = new THREE.Clock();
 r.setAnimationLoop((t, frame) => {
-  const dt = Math.min(clock.getDelta(), .1);
+  const dt = Math.min(clock.getDelta(), .1); fpsTick(t);
   if (ANIM) AN.tick(dt);
   if (XR.session && frame) xrFrame(frame, dt);
   else {
