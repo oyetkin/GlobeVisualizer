@@ -66,7 +66,17 @@ address to turn this off). On Quest a pointing ray comes from each hand, with a 
 the globe; on Vision Pro there is no hand ray, because a pinch acts on what you look at.
 
 The panel's top two rows toggle Clouds, 3D tops, Soft, Depth, Shadows, Terrain, Stars, Constellations, Lat/lon grid
-and City pin; the bottom row has Spin, Size −/+, Face *city* and FPS. Depth (see-through layers that make clouds look
-solid from the side) draws up to 2 layers in VR with a lighter shader, and steps down by itself (2 → 1 → paused) while
-the headset misses its frame rate, coming back when it keeps up. FPS shows a readout above the panel: frames per second
-(green at the headset's target, 72 Hz on Quest 2 by default; amber, then red below it) and how many depth layers are on.
+and City pin; the bottom row has Spin, Size −/+, Face *city*, FPS and Benchmark. Depth (see-through layers that make
+clouds look solid from the side) draws up to 2 layers in VR with a lighter shader.
+
+Performance in VR:
+- The page asks the headset for 72 Hz (a Quest 2 may otherwise run the browser at 90 Hz). Add `?hz=90` to keep 90.
+- Automatic quality: while the headset misses its frame rate it steps down every 2 s: 2 depth layers → 1 → depth paused →
+  lighter top clouds; it steps back up when the frame rate holds.
+- Render resolution is chosen when you enter VR: 100%, 85% or 70%. If a session needed the lightest step, the next one
+  starts one step lower; after a session (20 s or more) that never had to step down, one step higher. Add `?vrres=0.8`
+  (any value) to fix it. The page remembers this in the browser.
+- FPS shows a readout above the panel: frames per second and frame time (green at the target, amber, then red below it),
+  GPU time where the browser allows it, the quality step, target rate and resolution.
+- Benchmark keeps your view, switches features off one at a time for about 3.5 s each (~30 s), and shows frame rate,
+  frame time and GPU time for each beside the panel; hold still while it runs. Your settings are restored afterwards.

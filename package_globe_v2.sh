@@ -458,7 +458,8 @@ html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 sy
 #ui{position:fixed;top:12px;right:12px;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
 #anim{position:fixed;top:12px;left:12px;display:flex;align-items:center;gap:10px;background:rgba(8,16,30,.8);padding:7px 12px;border-radius:12px;font:500 14px system-ui,sans-serif;color:#fff;z-index:3}
 #anim[hidden]{display:none}#anim input{width:min(34vw,380px);accent-color:#4fb3e8}#anim #tlab{min-width:4.6em;font-variant-numeric:tabular-nums}
-#fps{position:fixed;top:12px;left:12px;background:rgba(8,16,30,.8);padding:5px 10px;border-radius:10px;font:600 14px ui-monospace,Menlo,monospace;z-index:3;pointer-events:none}
+#fps{position:fixed;top:12px;left:12px;background:rgba(8,16,30,.8);padding:5px 10px;border-radius:10px;font:600 14px ui-monospace,Menlo,monospace;z-index:3;pointer-events:none;white-space:pre}
+#bench{min-height:34px;margin:4px 0 6px;font-size:14px}
 #anim:not([hidden])~#fps{top:66px}#fps[hidden]{display:none}
 #anim select{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:4px 6px;font:inherit}#play{min-width:2.6em}
 #btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
@@ -499,6 +500,7 @@ body.explore #c{cursor:crosshair}
     <label><input type="checkbox" id="oPin" checked> City pin</label>
     <label><input type="checkbox" id="oGrid"> Lat/lon grid</label>
     <label title="Frames per second (also on the VR panel's FPS button); add ?fps=1 to the address to start with it on"><input type="checkbox" id="oFps"> Frame rate</label>
+    <button id="bench" type="button" title="Switch features off one at a time for a few seconds each and show the frame rate of each (keep the view still)">Run benchmark</button>
     <div id="cl" hidden><hr>
       <label><input type="checkbox" id="oCld" checked> Clouds</label>
       <label><input type="checkbox" id="o3d" checked> 3D cloud tops</label>
@@ -560,13 +562,15 @@ function noiseTex(N) {
   t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
   return t;
 }
-let clouds = null, U = null, earthMesh = null, inXR = false, demU16 = null, animSet = null;
+let clouds = null, U = null, earthMesh = null, inXR = false, demU16 = null, animSet = null; const preQ = [];
 const ANIM = !!(CFG.layers && CFG.frames && CFG.frames.length > 1);
 const earthGeo = new THREE.SphereGeometry(1, 256, 128);
 let earthGeoT = null, earthGeoTX = null, cloudGeo = null, cloudGeoXR = null;
-const shells = []; let shellGeo = null, shellGeoXR = null, depthOn = false;
-// automatic quality in VR: depth layers step 2 -> 1 -> 0 while the headset misses its frame rate, and back up when it recovers
-const XQ = { layers: 2, low: 0, good: 0, grace: 0, upWait: 6, lastUp: -1e9 };
+const shells = []; let shellGeo = null, shellGeoXR = null, depthOn = false, cloudsFull = null, cloudsLite = null;
+// automatic quality in VR, while the headset misses its frame rate: level 0 = 2 depth layers, 1 = 1 layer, 2 = depth paused,
+// 3 = lighter top clouds; it steps back up when the frame rate recovers. force: set by the benchmark
+const XQ = { level: 0, force: null, low: 0, good: 0, grace: 0, upWait: 6, lastUp: -1e9, drops: 0, worst: 0, res: 1, resForced: false, t0: 0 };
+const xqLevel = () => XQ.force ?? XQ.level, xqLayers = () => depthOn ? Math.max(0, 2 - xqLevel()) : 0;
 if (CFG.layers) {
   // textures are used as stored (sRGB values in, sRGB values out), so no colour-space conversion
   tex.colorSpace = THREE.NoColorSpace;
@@ -613,7 +617,7 @@ if (CFG.layers) {
         }
         U.uFlow.value = frameTex(k, 'm'); U.uFlowK.value = CFG.frames[k].flowK;
         for (const key in ftex) { const i = parseInt(key, 10); if (i < k - 1 || i > k + 2) ftex[key].dispose(); }
-        if (k + 2 < N) for (const kind of 'gahslm') if (kind !== 'm' || k + 2 < N - 1) r.initTexture(frameTex(k + 2, kind));
+        if (k + 2 < N) for (const kind of 'gahslm') if (kind !== 'm' || k + 2 < N - 1) preQ.push(frameTex(k + 2, kind));   // uploaded one per frame
       }
       U.uF.value = f;
       U.uSun.value.copy(sunV[k]).lerp(sunV[k + 1], f).normalize();
@@ -641,10 +645,9 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
   earthMesh = new THREE.Mesh(earthGeo, new THREE.ShaderMaterial({ uniforms: U,
     vertexShader: `${ANI}${TER}varying vec2 vUv;varying vec3 vP,vT;
       void main(){vUv=uv;vP=normalize(position);vT=vP;float h=0.;
-        if(uTerr>0.){h=T(uv);                                  // displaced surface and its normal (for hill shading)
-          vec2 px=1./vec2(textureSize(uDem,0));float cl=max(sqrt(1.-vP.y*vP.y),.05);
-          float he=(T(uv+vec2(px.x,0.))-T(uv-vec2(px.x,0.)))/(2.*px.x*6.2831853*cl);
-          float hn=(T(uv+vec2(0.,px.y))-T(uv-vec2(0.,px.y)))/(2.*px.y*3.1415927);
+        if(uTerr>0.){vec4 dm=textureLod(uDem,uv,0.)*uDemK*uTerr;h=dm.r;   // displaced surface and its normal (for hill shading)
+          float cl=max(sqrt(1.-vP.y*vP.y),.05);                    // slopes baked when the page loads (g: east, b: north)
+          float he=dm.g/(6.2831853*cl), hn=dm.b/3.1415927;
           vec3 e=normalize(vec3(vP.z,0.,-vP.x)+1e-6),nn=cross(vP,e);vT=normalize(vP-he*e-hn*nn);}
         gl_Position=projectionMatrix*modelViewMatrix*vec4(vP*(1.+h),1.);}`,
     fragmentShader: `${ANI}${TER}${CHK}uniform sampler2D uGround,uAlpha;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
@@ -711,7 +714,10 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
 #ifndef LITE
       float fbm(vec3 p,float fw){           // 3 octaves of tileable noise; octaves finer than a pixel fade to their mean
         float n=0.,amp=.6;
-        for(int i=0;i<3;i++){n+=amp*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5);p*=2.07;fw*=2.07;amp*=.5;}
+#ifndef OCT
+#define OCT 3
+#endif
+        for(int i=0;i<OCT;i++){n+=amp*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5);p*=2.07;fw*=2.07;amp*=.5;}
         return clamp(.5+n*2.2,0.,1.);}
 #else
       float fbm(vec3 p,float fw){return clamp(.5+1.32*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5),0.,1.);}   // one octave
@@ -761,6 +767,9 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
       }` }));
   clouds.renderOrder = 1; world.add(clouds);
   // cloud depth: the same shaders with SHELL defined, one mesh per layer, drawn bottom-up before the top surface
+  // VR, last automatic-quality step: the top surface with two billow octaves instead of three
+  cloudsFull = clouds.material; cloudsLite = clouds.material.clone(); cloudsLite.uniforms = U;
+  cloudsLite.fragmentShader = '#define OCT 2\n' + clouds.material.fragmentShader;
   // in VR the layers use a lighter version of the shader (LITE): one noise octave, no bump or silver lining
   const shellMat = lite => new THREE.ShaderMaterial({ uniforms: { ...U, uS: { value: 0 } }, transparent: true, depthWrite: false,
     vertexShader: '#define SHELL\n' + clouds.material.vertexShader,
@@ -779,7 +788,8 @@ function setMeshes() {          // finer Earth mesh only while terrain is shown;
   earthMesh.geometry = !ter ? earthGeo
     : inXR ? (earthGeoTX ||= new THREE.SphereGeometry(1, 384, 192)) : (earthGeoT ||= new THREE.SphereGeometry(1, 768, 384));
   clouds.geometry = inXR ? (cloudGeoXR ||= new THREE.SphereGeometry(1, 384, 192)) : cloudGeo;   // ~150k triangles, not ~1M
-  const n = inXR ? XQ.layers : 4;                 // cloud depth: 4 layers on a screen, up to 2 in VR (lighter meshes and shader)
+  const n = inXR ? xqLayers() : 4;                // cloud depth: 4 layers on a screen, up to 2 in VR (lighter meshes and shader)
+  clouds.material = inXR && xqLevel() >= 3 ? cloudsLite : cloudsFull;
   shells.forEach((m, i) => {
     m.material = inXR && m.userData.lite ? m.userData.lite : m.userData.full;
     m.visible = depthOn && i < n; m.material.uniforms.uS.value = (i + 1) / (n + 1);
@@ -910,7 +920,8 @@ if (CFG.layers) {
     const soft = CFG.soft && $('oSoft').checked; U.uSoftOn.value = soft ? 1 : 0;
     $('o3d').disabled = $('oShd').disabled = $('oSoft').disabled = !on; $('oExag').disabled = !((on && d3) || ter);
     const wasDepth = depthOn; $('oStack').disabled = !on || !d3; depthOn = on && d3 && $('oStack').checked;
-    if (depthOn && !wasDepth) XQ.layers = 2;           // switched on by hand: start again from full depth
+    if (depthOn && !wasDepth) XQ.level = 0;            // switched on by hand: start again from full depth
+    if (!depthOn && XQ.level < 2) XQ.level = 2;
     pinG.position.copy(P(CFG.lat, CFG.lon, ter ? demAt(CFG.lat, CFG.lon) / 6371000 * e : 0));   // pin stands on the ground
     setMeshes();
     const what = [on && d3 && 'cloud heights', ter && 'terrain'].filter(Boolean).join(' and ');
@@ -927,9 +938,15 @@ if (CFG.layers) {
     const s = atob($('dem').textContent.trim()), b = new Uint8Array(s.length);
     for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i);
     demU16 = new Uint16Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
-    const hf = new Uint16Array(demU16.length), k = 1 / CFG.dem.max;
-    for (let i = 0; i < hf.length; i++) hf[i] = THREE.DataUtils.toHalfFloat(demU16[i] * k);
-    const t = new THREE.DataTexture(hf, CFG.dem.w, CFG.dem.h, THREE.RedFormat, THREE.HalfFloatType);
+    // height and its slopes per unit of texture coordinate (central differences: wrap east-west, clamp at the poles),
+    // baked once so the Earth's vertex shader reads one texel instead of five
+    const W = CFG.dem.w, H = CFG.dem.h, k = 1 / CFG.dem.max, hf = new Uint16Array(W * H * 4), h16 = THREE.DataUtils.toHalfFloat;
+    const at = (i, j) => demU16[j * W + ((i + W) % W)] * k;
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const o = (j * W + i) * 4, jm = Math.max(0, j - 1), jp = Math.min(H - 1, j + 1);
+      hf[o] = h16(at(i, j)); hf[o + 1] = h16((at(i + 1, j) - at(i - 1, j)) * W / 2); hf[o + 2] = h16((at(i, jp) - at(i, jm)) * H / 2); hf[o + 3] = 0;
+    }
+    const t = new THREE.DataTexture(hf, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
     t.wrapS = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
     U.uDem.value = t; $('oTer').disabled = false; $('oTer').checked = !!CFG.terrainOn; csync();
   })().catch(e => { console.warn('terrain data could not be decoded', e); $('oTer').closest('label').hidden = true; });
@@ -1135,6 +1152,7 @@ const flip = (id, ev) => { const el = $(id); el.checked = !el.checked; el.dispat
 const noClouds = () => !CFG.layers || !$('oCld').checked;
 const cell = (col, row) => ({ x: 24 + col * 250, y: 150 + row * 112, w: 226, h: 96 });
 const cell5 = (col, row) => ({ x: 24 + col * 198, y: 150 + row * 112, w: 182, h: 96 });
+const cell6 = (col, row) => ({ x: 24 + col * 164, y: 150 + row * 112, w: 152, h: 96 });
 const BTN = [
   ['Clouds', () => $('oCld').checked, () => flip('oCld', 'input'), () => !CFG.layers, 0, 0, cell5],
   ['3D tops', () => $('o3d').checked, () => flip('o3d', 'input'), noClouds, 1, 0, cell5],
@@ -1146,12 +1164,14 @@ const BTN = [
   ['Constellations', () => $('oCons').checked, () => flip('oCons', 'change'), () => !$('oStars').checked, 2, 1, cell5],
   ['Lat/lon grid', () => $('oGrid').checked, () => flip('oGrid', 'change'), null, 3, 1, cell5],
   ['City pin', () => $('oPin').checked, () => flip('oPin', 'change'), null, 4, 1, cell5],
-  ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }, null, 0, 3, cell5],
-  ['Size −', null, () => setScale(XR.scale / 1.25), null, 1, 3, cell5],
-  ['Size +', null, () => setScale(XR.scale * 1.25), null, 2, 3, cell5],
-  ['Face ' + CFG.label, null, () => { XR.placed = false; }, null, 3, 3, cell5],
-  ['FPS', () => $('oFps').checked, () => flip('oFps', 'change'), null, 4, 3, cell5],
+  ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }, null, 0, 3, cell6],
+  ['Size −', null, () => setScale(XR.scale / 1.25), null, 1, 3, cell6],
+  ['Size +', null, () => setScale(XR.scale * 1.25), null, 2, 3, cell6],
+  ['Face ' + CFG.label, null, () => { XR.placed = false; }, null, 3, 3, cell6],
+  ['FPS', () => $('oFps').checked, () => flip('oFps', 'change'), null, 4, 3, cell6],
+  ['Benchmark', () => BENCH.run, () => runBench(), null, 5, 3, cell6],
 ].map(([text, on, act, dis, col, row, at]) => ({ text, on, act, dis, ...at(col, row) }));
+BTN.find(b => b.text === 'Benchmark').label = () => BENCH.run ? 'Stop' : BENCH.shown ? 'Close' : 'Benchmark';
 BTN.push({ text: 'Exit VR', act: () => XR.session && XR.session.end(), x: PW - 230, y: 22, w: 206, h: 72 });
 if (ANIM) BTN.push({ text: 'Play', label: () => AN.playing ? 'Pause' : 'Play', on: () => AN.playing, act: () => AN.toggle(), ...cell(0, 4) });
 // Height × slider (row 3): drag along the track with a pinch or trigger; drives the page's own slider
@@ -1161,7 +1181,7 @@ const SL = { x: 24, y: 374, w: PW - 48, h: 96, x0: 310, x1: PW - 60, min: 1, max
 const TS = { x: 274, y: 598, w: PW - 298, h: 96, x0: 310, x1: PW - 60, dis: () => false };
 function sliderTo(x, sl = SL) {
   const t = Math.min(1, Math.max(0, (x - sl.x0) / (sl.x1 - sl.x0)));
-  if (sl === TS) { AN.scrub(t); drawPanel(); return; }
+  if (sl === TS) { AN.scrub(t); drawTime(); return; }
   const v = Math.round(SL.min + t * (SL.max - SL.min));
   if (v !== SL.get()) { $('oExag').value = v; $('oExag').dispatchEvent(new Event('input')); drawPanel(); }
 }
@@ -1175,15 +1195,15 @@ function drawPanel() {
   g.fillText('Pinch or trigger and move: turn  ·  both hands: resize  ·  quick pinch on a star: its name', 28, 120, PW - 56);
   g.textAlign = 'center';
   for (const b of BTN) {
-    const dis = b.dis && b.dis(), on = b.on && b.on(), hov = XR.hover === b && !dis;
+    const dis = b.dis && b.dis(), on = b.on && b.on(), hov = false;   // hover: drawn by hovMesh
     g.fillStyle = dis ? '#18222f' : on ? (hov ? '#4a8ec8' : '#2f6fa3') : (hov ? '#2a5a88' : '#163a5e');
     g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 16); g.fill();
     if (on && !dis) { g.fillStyle = '#9fe0ff'; g.fillRect(b.x + 18, b.y + b.h - 14, b.w - 36, 5); }
-    g.fillStyle = dis ? '#556070' : '#fff'; g.font = b.w < 200 ? '500 26px system-ui,sans-serif' : '500 30px system-ui,sans-serif';
+    g.fillStyle = dis ? '#556070' : '#fff'; g.font = b.w < 160 ? '500 24px system-ui,sans-serif' : b.w < 200 ? '500 26px system-ui,sans-serif' : '500 30px system-ui,sans-serif';
     g.fillText(b.label ? b.label() : b.text, b.x + b.w / 2, b.y + b.h / 2 - 2, b.w - 16);
   }
   { // slider: value box, track, filled part, knob
-    const dis = SL.dis(), v = SL.get(), t = (v - SL.min) / (SL.max - SL.min), hov = XR.hover === SL && !dis, cy = SL.y + SL.h / 2;
+    const dis = SL.dis(), v = SL.get(), t = (v - SL.min) / (SL.max - SL.min), hov = false, cy = SL.y + SL.h / 2;
     g.fillStyle = dis ? '#18222f' : '#163a5e'; g.beginPath(); g.roundRect(SL.x, SL.y, 260, SL.h, 16); g.fill();
     g.fillStyle = dis ? '#556070' : '#fff'; g.font = '500 30px system-ui,sans-serif';
     g.fillText('Height ×' + v, SL.x + 130, cy - 2, 240);
@@ -1193,62 +1213,169 @@ function drawPanel() {
     g.strokeStyle = dis ? '#2a3442' : '#4fb3e8'; g.beginPath(); g.moveTo(SL.x0, cy); g.lineTo(kx, cy); g.stroke();
     g.fillStyle = dis ? '#556070' : hov ? '#ffffff' : '#cfe8ff'; g.beginPath(); g.arc(kx, cy, hov ? 30 : 26, 0, 6.2832); g.fill();
   }
-  if (ANIM) { // time: track, played part, knob with the local time above it
-    const t = (AN.ms - AN.t0) / (AN.t1 - AN.t0), hov = XR.hover === TS, cy = TS.y + TS.h / 2 + 12, kx = TS.x0 + (TS.x1 - TS.x0) * t;
-    g.lineCap = 'round'; g.lineWidth = 14;
-    g.strokeStyle = '#1d3a5a'; g.beginPath(); g.moveTo(TS.x0, cy); g.lineTo(TS.x1, cy); g.stroke();
-    g.strokeStyle = '#e8b04f'; g.beginPath(); g.moveTo(TS.x0, cy); g.lineTo(kx, cy); g.stroke();
-    g.fillStyle = hov ? '#ffffff' : '#ffe2a8'; g.beginPath(); g.arc(kx, cy, hov ? 28 : 24, 0, 6.2832); g.fill();
-    g.fillStyle = '#ffe2a8'; g.font = '500 26px system-ui,sans-serif';
-    g.fillText(AN.label(AN.ms), Math.min(TS.x1 - 50, Math.max(TS.x0 + 50, kx)), TS.y + 14, 160);
-  }
+  drawTime();
   g.textAlign = 'left'; ptex.needsUpdate = true;
 }
 // frame rate: a corner box on a screen; in VR a small readout just above the panel
-const FPS = { on: false, n: 0, t0: 0, fps: 0, ms: 0 }, fcv = document.createElement('canvas'); fcv.width = 512; fcv.height = 128;
+const FPS = { on: false, n: 0, t0: 0, last: 0, fps: 0, ms: 0, gpu: null }, fcv = document.createElement('canvas'); fcv.width = 512; fcv.height = 128;
 const ftex = new THREE.CanvasTexture(fcv); ftex.colorSpace = THREE.SRGBColorSpace;
-const fpsMesh = new THREE.Mesh(new THREE.PlaneGeometry(.2, .05), new THREE.MeshBasicMaterial({ map: ftex, transparent: true }));
-fpsMesh.position.set(.25 - .1, .25 * PH / PW + .032, .001); fpsMesh.visible = false; panel.add(fpsMesh);
+const fpsMesh = new THREE.Mesh(new THREE.PlaneGeometry(.2, .05), new THREE.MeshBasicMaterial({ map: ftex, transparent: true, depthTest: false }));
+fpsMesh.position.set(.25 - .1, .25 * PH / PW + .032, .001); fpsMesh.visible = false; fpsMesh.renderOrder = 20; panel.add(fpsMesh);   // drawn on top
+// benchmark results: a card beside the panel (right), drawn once per step and on top
+const bcv = document.createElement('canvas'); bcv.width = 512; bcv.height = 512;
+const btex = new THREE.CanvasTexture(bcv); btex.colorSpace = THREE.SRGBColorSpace;
+const benchMesh = new THREE.Mesh(new THREE.PlaneGeometry(.2, .2), new THREE.MeshBasicMaterial({ map: btex, transparent: true, depthTest: false }));
+benchMesh.position.set(.25 + .012 + .1, .25 * PH / PW - .1, 0); benchMesh.visible = false; benchMesh.renderOrder = 20; panel.add(benchMesh);
+const QS = new URLSearchParams(location.search);
 const fpsTarget = () => XR.session ? (XR.session.frameRate || 72) : 60;
+// GPU time per frame, if the browser offers timer queries (both eyes together in VR)
+const gl = r.getContext(), TQ = gl.getExtension('EXT_disjoint_timer_query_webgl2'), GQ = { pend: [], sum: 0, n: 0 };
+function gpuBegin() {
+  if (!TQ || !(FPS.on || BENCH.run) || GQ.pend.length > 4) return null;
+  const q = gl.createQuery(); gl.beginQuery(TQ.TIME_ELAPSED_EXT, q); return q;
+}
+function gpuEnd(q) {
+  if (q) { gl.endQuery(TQ.TIME_ELAPSED_EXT); GQ.pend.push(q); }
+  while (GQ.pend.length && gl.getQueryParameter(GQ.pend[0], gl.QUERY_RESULT_AVAILABLE)) {
+    const q0 = GQ.pend.shift(), ns = gl.getQueryParameter(q0, gl.QUERY_RESULT); gl.deleteQuery(q0);
+    if (!gl.getParameter(TQ.GPU_DISJOINT_EXT)) { GQ.sum += ns / 1e6; GQ.n++; BENCH.gpu(ns / 1e6); }
+  }
+}
 function fpsSync() {
-  FPS.on = $('oFps').checked; $('fps').hidden = !FPS.on || !!XR.session; fpsMesh.visible = FPS.on && !!XR.session;
+  FPS.on = $('oFps').checked; $('fps').hidden = !(FPS.on || BENCH.shown) || !!XR.session; fpsMesh.visible = FPS.on && !!XR.session;
+  benchMesh.visible = BENCH.shown && !!XR.session; $('bench').textContent = BENCH.run ? 'Stop benchmark' : BENCH.shown ? 'Close results' : 'Run benchmark';
   if (FPS.on) showFps(); if (panel.visible) drawPanel();
 }
+const lvlText = () => !CFG.layers ? '' : !depthOn ? `depth off${xqLevel() >= 3 ? ' · light clouds' : ''}`
+  : (xqLayers() ? `depth ${xqLayers()} layer${xqLayers() > 1 ? 's' : ''}` : 'depth paused') + (xqLevel() >= 3 ? ' · light clouds' : '');
 function showFps() {
   const f = FPS.fps, q = f / fpsTarget(), col = !f ? '#cfe8ff' : q >= .95 ? '#7ee08a' : q >= .8 ? '#ffc35a' : '#ff6b6b';
-  const txt = f ? `${Math.round(f)} fps · ${FPS.ms.toFixed(1)} ms` : '… fps';
-  if (!XR.session) { const e = $('fps'); e.textContent = txt; e.style.color = col; return; }
+  const txt = (f ? `${Math.round(f)} fps · ${FPS.ms.toFixed(1)} ms` : '… fps') + (FPS.gpu != null ? ` · GPU ${FPS.gpu.toFixed(1)}` : '');
+  if (!XR.session) { if (!BENCH.shown) { const e = $('fps'); e.textContent = txt; e.style.color = col; } return; }
   const g = fcv.getContext('2d'); g.clearRect(0, 0, 512, 128);
   g.fillStyle = 'rgba(8,16,30,.85)'; g.beginPath(); g.roundRect(2, 2, 508, 124, 22); g.fill();
   g.textBaseline = 'middle'; g.textAlign = 'left';
-  g.fillStyle = col; g.font = '600 44px ui-monospace,Menlo,monospace'; g.fillText(txt, 22, 42, 470);
-  g.fillStyle = '#8fa6c0'; g.font = '28px system-ui,sans-serif';
-  g.fillText(!depthOn ? `Depth off · target ${Math.round(fpsTarget())} Hz`
-    : `Depth: ${XQ.layers ? XQ.layers + (XQ.layers > 1 ? ' layers' : ' layer') : 'paused'} (auto) · target ${Math.round(fpsTarget())} Hz`, 22, 96, 470);
+  g.fillStyle = col; g.font = '600 38px ui-monospace,Menlo,monospace'; g.fillText(txt, 20, 42, 474);
+  g.fillStyle = '#8fa6c0'; g.font = '26px system-ui,sans-serif';
+  g.fillText(`${lvlText()}${CFG.layers ? (XQ.force == null ? ' (auto)' : '') + ' · ' : ''}${Math.round(fpsTarget())} Hz · res ${Math.round(XQ.res * 100)}%`, 20, 96, 474);
   ftex.needsUpdate = true;
 }
 function autoQuality(s) {
-  if (!XR.session || !depthOn) return;
+  if (!XR.session || !CFG.layers || XQ.force != null) return;
+  const lo = depthOn ? 0 : 2;
+  if (XQ.level < lo) { XQ.level = lo; setMeshes(); return; }
   if (XQ.grace > 0) { XQ.grace -= s; XQ.low = XQ.good = 0; return; }
   const tgt = fpsTarget(), now = performance.now() / 1000;
   if (FPS.fps < tgt * .9) { XQ.good = 0; XQ.low += s; } else if (FPS.fps >= tgt * .97) { XQ.low = 0; XQ.good += s; } else XQ.low = XQ.good = 0;
-  if (XQ.low >= 2 && XQ.layers > 0) {                    // missing frames for 2 s: one layer fewer
+  if (XQ.low >= 2 && XQ.level < 3) {                     // missing frames for 2 s: one step lighter
     if (now - XQ.lastUp < 4) XQ.upWait = Math.min(60, XQ.upWait * 2);   // the last step up didn't hold: wait longer next time
-    XQ.layers--; XQ.low = 0; setMeshes();
-  } else if (XQ.good >= XQ.upWait && XQ.layers < 2) { XQ.layers++; XQ.good = 0; XQ.lastUp = now; setMeshes(); }
+    XQ.level++; XQ.drops++; XQ.worst = Math.max(XQ.worst, XQ.level); XQ.low = 0; setMeshes();
+  } else if (XQ.good >= XQ.upWait && XQ.level > lo) { XQ.level--; XQ.good = 0; XQ.lastUp = now; setMeshes(); }
 }
 function fpsTick(t) {                                    // t: frame time in ms (the headset's own timing in VR)
+  if (FPS.last) BENCH.frame(t - FPS.last); FPS.last = t;
   FPS.n++; if (!FPS.t0) { FPS.t0 = t; FPS.n = 0; return; }
   const el = t - FPS.t0; if (el < 500) return;
   FPS.fps = FPS.n * 1000 / el; FPS.ms = el / FPS.n; FPS.n = 0; FPS.t0 = t;
+  FPS.gpu = GQ.n ? GQ.sum / GQ.n : (TQ ? FPS.gpu : null); GQ.sum = GQ.n = 0;
   autoQuality(el / 1000); if (FPS.on) showFps();
 }
+// benchmark: the same view with features switched off one at a time; each step settles 1 s, then measures 2.5 s
+const BENCH = { run: false, shown: false, res: [], cur: null, frame(ms) { if (this.cur) { this.cur.f.push(ms); } }, gpu(ms) { if (this.cur) this.cur.g.push(ms); } };
+const BOX = ['oCld', 'o3d', 'oSoft', 'oStack', 'oShd', 'oTer', 'oStars', 'oCons'];
+function setBox(id, v) { const e = $(id); if (!e || e.checked === v) return; e.checked = v; e.dispatchEvent(new Event(/oStars|oCons/.test(id) ? 'change' : 'input')); }
+function benchSteps() {
+  const ter = !!demU16, xr = !!XR.session, all = { oCld: true, o3d: true, oSoft: !!CFG.soft, oStack: true, oShd: true, oTer: ter, oStars: true, oCons: true };
+  const S = [];
+  if (CFG.layers) {
+    S.push([xr ? 'Everything, depth 2 layers' : 'Everything, depth 4 layers', all, 0]);
+    if (xr) S.push(['Depth 1 layer', all, 1]);
+    S.push(['Depth off', { ...all, oStack: false }, 2]);
+    if (xr) S.push(['Depth off, light clouds', { ...all, oStack: false }, 3]);
+    if (CFG.soft) S.push(['Depth and soft clouds off', { ...all, oStack: false, oSoft: false }, 2]);
+    if (ter) S.push(['Everything but terrain', { ...all, oTer: false }, 0]);
+    S.push(['Everything but stars', { ...all, oStars: false }, 0]);
+    S.push(['Clouds off', { ...all, oCld: false }, 2]);
+    S.push(['Bare globe', { ...all, oCld: false, oTer: false, oStars: false }, 2]);
+  } else { S.push(['Everything', { oStars: true, oCons: true }, null]); S.push(['Stars off', { oStars: false }, null]); }
+  return S;
+}
+function drawBench() {
+  const lines = BENCH.res, xr = !!XR.session;
+  const hdr = BENCH.run ? `Benchmark ${lines.length}/${BENCH.total}: hold still` : `Benchmark · target ${Math.round(fpsTarget())} Hz${xr ? ` · res ${Math.round(XQ.res * 100)}%` : ''}`;
+  if (!xr) {
+    $('fps').hidden = false; $('fps').style.color = '#d6e2f0';
+    $('fps').textContent = hdr + '\n' + lines.map(l => `${l.name.padEnd(28)} ${l.fps.padStart(4)} fps ${l.ms.padStart(5)} ms  worst ${l.worst.padStart(5)}${l.gpu ? '  GPU ' + l.gpu.padStart(5) : ''}`).join('\n')
+      + (TQ ? '' : '\n(GPU time not available in this browser)');
+    return;
+  }
+  const g = bcv.getContext('2d'); g.clearRect(0, 0, 512, 512);
+  g.fillStyle = 'rgba(8,16,30,.9)'; g.beginPath(); g.roundRect(2, 2, 508, 508, 22); g.fill();
+  g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = '600 26px system-ui,sans-serif'; g.fillText(hdr, 18, 30, 476);
+  g.font = '20px system-ui,sans-serif'; g.fillStyle = '#8fa6c0';
+  g.fillText(TQ ? 'fps · ms per frame · GPU ms' : 'fps · ms per frame (GPU time not available)', 18, 62, 476);
+  lines.forEach((l, i) => {
+    const y = 100 + i * 44, q = +l.fps / fpsTarget();
+    g.textAlign = 'left'; g.fillStyle = '#d6e2f0'; g.font = '22px system-ui,sans-serif'; g.fillText(l.name, 18, y, 250);
+    g.textAlign = 'right'; g.font = '600 22px ui-monospace,Menlo,monospace';
+    g.fillStyle = q >= .95 ? '#7ee08a' : q >= .8 ? '#ffc35a' : '#ff6b6b'; g.fillText(l.fps, 318, y);
+    g.fillStyle = '#d6e2f0'; g.fillText(l.ms, 400, y); g.fillStyle = '#9cc3ff'; g.fillText(l.gpu || '–', 494, y);
+  });
+  btex.needsUpdate = true;
+}
+async function runBench() {
+  if (BENCH.run) { BENCH.stop = true; return; }
+  if (BENCH.shown) { BENCH.shown = false; BENCH.res = []; fpsSync(); return; }
+  const keep = Object.fromEntries(BOX.map(id => [id, $(id).checked])), steps = benchSteps(), wait = ms => new Promise(f => setTimeout(f, ms));
+  BENCH.run = BENCH.shown = true; BENCH.stop = false; BENCH.res = []; BENCH.total = steps.length; fpsSync(); drawBench();
+  for (const [name, set, lvl] of steps) {
+    if (BENCH.stop) break;
+    for (const id of BOX) if (id in set) setBox(id, set[id]);
+    XQ.force = lvl; setMeshes(); await wait(1000);     // settle: shaders compile, textures upload
+    BENCH.cur = { f: [], g: [] }; await wait(2500);
+    const { f, g } = BENCH.cur; BENCH.cur = null; if (!f.length) continue;
+    const mean = f.reduce((a, b) => a + b, 0) / f.length, worst = Math.max(...f), gm = g.length ? g.reduce((a, b) => a + b, 0) / g.length : null;
+    BENCH.res.push({ name, fps: (1000 / mean).toFixed(0), ms: mean.toFixed(1), worst: worst.toFixed(0), gpu: gm == null ? '' : gm.toFixed(1) });
+    drawBench();
+  }
+  for (const id of BOX) setBox(id, keep[id]);
+  XQ.force = null; XQ.grace = 2; setMeshes(); BENCH.run = false;
+  window.globe.bench = BENCH.res; console.table(BENCH.res); fpsSync(); drawBench();
+}
+$('bench').addEventListener('click', runBench);
 $('oFps').checked = new URLSearchParams(location.search).get('fps') === '1';
 $('oFps').addEventListener('change', fpsSync); fpsSync();
+// time row (animations): its own small texture, so playback updates ~0.3 MB 5x a second instead of the whole panel
+const TX0 = 262, TY0 = (ANIM ? 598 : 0) - 6, TW = PW - TX0 - 8, THh = 112;
+const tcv = document.createElement('canvas'); tcv.width = TW; tcv.height = THh;
+const ttex = new THREE.CanvasTexture(tcv); ttex.colorSpace = THREE.SRGBColorSpace;
+const timeMesh = new THREE.Mesh(new THREE.PlaneGeometry(.5 * TW / PW, .5 * THh / PW), new THREE.MeshBasicMaterial({ map: ttex, transparent: true, depthWrite: false }));
+timeMesh.position.set(((TX0 + TW / 2) / PW - .5) * .5, (.5 - (TY0 + THh / 2) / PH) * .5 * PH / PW, .001); timeMesh.visible = ANIM; panel.add(timeMesh);
+function drawTime() {
+  if (!ANIM) return;
+  const g = tcv.getContext('2d'); g.clearRect(0, 0, TW, THh); g.save(); g.translate(-TX0, -TY0); g.textBaseline = 'middle'; g.textAlign = 'center';
+  const t = (AN.ms - AN.t0) / (AN.t1 - AN.t0), cy = TS.y + TS.h / 2 + 12, kx = TS.x0 + (TS.x1 - TS.x0) * t;
+  g.lineCap = 'round'; g.lineWidth = 14;
+  g.strokeStyle = '#1d3a5a'; g.beginPath(); g.moveTo(TS.x0, cy); g.lineTo(TS.x1, cy); g.stroke();
+  g.strokeStyle = '#e8b04f'; g.beginPath(); g.moveTo(TS.x0, cy); g.lineTo(kx, cy); g.stroke();
+  g.fillStyle = '#ffe2a8'; g.beginPath(); g.arc(kx, cy, 24, 0, 6.2832); g.fill();
+  g.font = '500 26px system-ui,sans-serif'; g.fillText(AN.label(AN.ms), Math.min(TS.x1 - 50, Math.max(TS.x0 + 50, kx)), TS.y + 14, 160);
+  g.restore(); ttex.needsUpdate = true;
+}
+// hover: a translucent highlight over the button, instead of redrawing and re-uploading the whole panel
+const hcv = document.createElement('canvas'); hcv.width = 128; hcv.height = 64;
+{ const g = hcv.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); g.roundRect(0, 0, 128, 64, 12); g.fill(); }
+const hovMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(hcv), transparent: true, opacity: .2, depthWrite: false }));
+hovMesh.visible = false; panel.add(hovMesh);
+function showHover(b) {
+  if (!b || b === SL || b === TS || (b.dis && b.dis())) { hovMesh.visible = false; return; }
+  const w = .5, h = .5 * PH / PW;
+  hovMesh.scale.set(b.w / PW * w, b.h / PH * h, 1); hovMesh.position.set(((b.x + b.w / 2) / PW - .5) * w, (.5 - (b.y + b.h / 2) / PH) * h, .0015); hovMesh.visible = true;
+}
 const rc = new THREE.Raycaster();
 function panelHit(o, d) {          // -> { b: button or null, dist } when the ray meets the panel, else null
   if (!panel.visible) return null;
-  rc.set(o, d); const h = rc.intersectObject(panel)[0]; if (!h) return null;
+  rc.set(o, d); const h = rc.intersectObject(panel, false)[0]; if (!h) return null;   // the panel itself, not its overlays
   const x = h.uv.x * PW, y = (1 - h.uv.y) * PH;
   return { b: [...BTN, SL, ...(ANIM ? [TS] : [])].find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance, x, y };
 }
@@ -1284,11 +1411,30 @@ function startXR(s) {
   s.addEventListener('end', endXR);
   s.addEventListener('selectstart', onSelStart); s.addEventListener('selectend', onSelEnd);
   s.addEventListener('inputsourceschange', e => { for (const src of e.removed) { XR.drags.delete(src); dropRay(src); dropHand(src); } });
-  XQ.layers = 2; XQ.upWait = 6; XQ.lastUp = -1e9; FPS.t0 = 0;
+  XQ.level = depthOn ? 0 : 2; XQ.upWait = 6; XQ.lastUp = -1e9; XQ.drops = 0; XQ.worst = XQ.level; XQ.t0 = performance.now(); FPS.t0 = 0;
+  // render resolution: ?vrres=0.8 fixes it; otherwise 100%, 85% or 70%, chosen from how the last session went
+  const fr = parseFloat(QS.get('vrres')); XQ.resForced = fr > .3 && fr <= 1.5;
+  XQ.res = XQ.resForced ? fr : (VRRES.includes(+store.get('globeVrRes')) ? +store.get('globeVrRes') : 1);
+  r.xr.setFramebufferScaleFactor(XQ.res);
+  precompileXR();
   inXR = true; setMeshes(); XQ.grace = 3; fpsSync();
   starMat.uniforms.uPx.value = .5; starMat.uniforms.uK.value = .35;
   vrBtn.textContent = 'Exit VR';
-  return r.xr.setSession(s);
+  return r.xr.setSession(s).then(() => {          // ask for 72 Hz (Quest 2 may start at 90); ?hz=90 keeps 90
+    const want = +QS.get('hz') || 72, rates = s.supportedFrameRates ? [...s.supportedFrameRates] : [];
+    if (s.updateTargetFrameRate && rates.includes(want) && s.frameRate !== want) s.updateTargetFrameRate(want).catch(() => {});
+  });
+}
+const VRRES = [1, .85, .7];
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+// the VR-only shader versions are prepared before the session starts, not the first time they are needed
+function precompileXR() {
+  if (!clouds) return;
+  const keep = shells.map(m => [m.visible, m.material]), kc = clouds.material, kv = clouds.visible, kh = holder.visible;
+  holder.visible = clouds.visible = true; clouds.material = cloudsLite;
+  shells.forEach(m => { if (m.userData.lite) { m.material = m.userData.lite; m.visible = true; } });
+  try { r.compile(sc, cam); } catch (e) { console.warn(e); }
+  clouds.material = kc; clouds.visible = kv; holder.visible = kh; shells.forEach((m, i) => { m.visible = keep[i][0]; m.material = keep[i][1]; });
 }
 function endXR() {
   XR.session = null; XR.drags.clear(); XR.pinch = null; XR.hover = null;
@@ -1297,6 +1443,12 @@ function endXR() {
   while (XR.picks.length) dropPick(XR.picks.pop());
   holder.position.set(0, 0, 0); holder.quaternion.identity(); holder.scale.setScalar(1); holder.visible = true;
   world.rotation.set(0, 0, 0); panel.visible = false;
+  if (!XQ.resForced) {                            // next session: lower resolution if even the lightest clouds weren't enough,
+    let j = Math.max(0, VRRES.indexOf(XQ.res));     // higher again after a session (20 s or more) that never had to step down
+    if (XQ.worst >= 3) j = Math.min(VRRES.length - 1, j + 1); else if (!XQ.drops && performance.now() - XQ.t0 > 20000) j = Math.max(0, j - 1);
+    store.set('globeVrRes', VRRES[j]);
+  }
+  if (BENCH.run) BENCH.stop = true;
   inXR = false; setMeshes(); FPS.t0 = 0; fpsSync();
   starMat.uniforms.uPx.value = r.getPixelRatio(); starMat.uniforms.uK.value = 1;
   vrBtn.textContent = 'Enter VR'; rs(); centreOnCity();
@@ -1309,7 +1461,7 @@ function onSelStart(e) {
   const ph = panelHit(o, d);
   if (ph) {                                    // on the panel: press a button, never turn the globe
     if (ph.b === SL || (ANIM && ph.b === TS)) { if (!ph.b.dis()) { sliderTo(ph.x, ph.b); XR.drags.set(src, { ui: true, slider: ph.b }); return; } }
-    else if (ph.b && !(ph.b.dis && ph.b.dis())) { ph.b.act(); drawPanel(); }
+    else if (ph.b && !(ph.b.dis && ph.b.dis())) { ph.b.act(); drawPanel(); showHover(ph.b); }
     XR.drags.set(src, { ui: true }); return;
   }
   const d0 = o.distanceTo(holder.position);
@@ -1430,9 +1582,9 @@ function xrFrame(frame, dt) {
       if (Math.abs(ax) > .25) world.rotation.y += ax * dt * 1.5;
     }
   }
-  if (hov !== XR.hover) { XR.hover = hov; drawPanel(); }
+  if (hov !== XR.hover) { XR.hover = hov; showHover(hov); }
   // grabs: one hand turns the globe as if holding its surface; two hands resize it
-  if (ANIM && AN.playing && performance.now() - (XR.drawn || 0) > 200) { XR.drawn = performance.now(); drawPanel(); }   // time display
+  if (ANIM && AN.playing && performance.now() - (XR.drawn || 0) > 200) { XR.drawn = performance.now(); drawTime(); }   // time display
   for (const [src, g] of XR.drags) if (g.slider) {     // dragging the Height × or time slider
     const rp = frame.getPose(src.targetRaySpace, ref);
     if (rp) { rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph) sliderTo(ph.x, g.slider); }
@@ -1463,11 +1615,12 @@ function xrFrame(frame, dt) {
     const a = age < 5000 ? 1 : 1 - (age - 5000) / 1000; pk.sp.material.opacity = a; pk.rg.material.opacity = a; pk.rg.lookAt(eye);
   }
 }
-window.globe = { XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh };   // handle for debugging in the headset's console
+window.globe = { XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh, BENCH, runBench, benchMesh, hovMesh, r, get clouds() { return clouds; }, cloudsLite };   // handle for debugging in the headset's console
 
 const tmp = new THREE.Vector3(), cpos = new THREE.Vector3(), clock = new THREE.Clock();
 r.setAnimationLoop((t, frame) => {
   const dt = Math.min(clock.getDelta(), .1); fpsTick(t);
+  if (preQ.length) r.initTexture(preQ.shift());
   if (ANIM) AN.tick(dt);
   if (XR.session && frame) xrFrame(frame, dt);
   else {
@@ -1480,7 +1633,7 @@ r.setAnimationLoop((t, frame) => {
   if (XR.session) r.xr.getCamera().getWorldPosition(cpos); else cpos.copy(cam.position);
   world.updateMatrixWorld(); world.worldToLocal(cpos); cpos.normalize();
   for (const s of labels) { tmp.copy(s.position); if (s.parent === sky || s.parent === cons) tmp.applyQuaternion(sky.quaternion); tmp.normalize(); s.material.opacity = Math.max(.12, Math.min(1, (tmp.dot(cpos) + .15) / .5)); }
-  r.render(sc, cam);
+  const gq = gpuBegin(); r.render(sc, cam); gpuEnd(gq);
 });
 </script>
 <img id="earth" hidden alt="" src="__TEX__"><img id="calpha" hidden alt="" src="__ALPHA__"><img id="cheight" hidden alt="" src="__HEIGHT__"><img id="csoft" hidden alt="" src="__SOFT__"><img id="clight" hidden alt="" src="__LIGHT__">
