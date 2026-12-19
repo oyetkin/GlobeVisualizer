@@ -114,13 +114,30 @@ function noiseTex(N) {
   t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
   return t;
 }
+// VR: the same three octaves as the cloud shader's fbm(), summed ahead of time into one 96^3 texture with mip-maps, so the headset
+// reads one texel block per pixel instead of three (and the mip-maps do the fading of detail finer than a pixel)
+function noiseTex1() {
+  const N = 96, acc = new Float32Array(N ** 3), sm = t => t * t * (3 - 2 * t); let sd = 4242; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  for (const [L, w] of [[8, .6 * .65], [16, .6 * .35], [16, .3 * .65], [32, .3 * .35], [32, .15 * .65], [32, .15 * .35]]) {   // lattice, weight (finest folded into 32)
+    const g = Float32Array.from({ length: L ** 3 }, rnd), i0 = new Int32Array(N), i1 = new Int32Array(N), t = new Float32Array(N);
+    for (let x = 0; x < N; x++) { const f = x * L / N, c = Math.floor(f); i0[x] = c % L; i1[x] = (c + 1) % L; t[x] = sm(f - c); }
+    for (let z = 0, i = 0; z < N; z++) { const z0 = i0[z] * L * L, z1 = i1[z] * L * L, tz = t[z];
+      for (let y = 0; y < N; y++) { const a = z0 + i0[y] * L, b = z0 + i1[y] * L, c = z1 + i0[y] * L, d = z1 + i1[y] * L, ty = t[y];
+        for (let x = 0; x < N; x++, i++) { const x0 = i0[x], x1 = i1[x], tx = t[x];
+          const p = g[a + x0] + (g[a + x1] - g[a + x0]) * tx, q = g[b + x0] + (g[b + x1] - g[b + x0]) * tx, u = g[c + x0] + (g[c + x1] - g[c + x0]) * tx, v = g[d + x0] + (g[d + x1] - g[d + x0]) * tx;
+          const lo = p + (q - p) * ty, hi = u + (v - u) * ty; acc[i] += w * (lo + (hi - lo) * tz - .5); } } }
+  }
+  const d = new Uint8Array(N ** 3); for (let i = 0; i < d.length; i++) d[i] = Math.max(0, Math.min(255, (.5 + acc[i] * 2.2) * 255));
+  const tx = new THREE.Data3DTexture(d, N, N, N); tx.format = THREE.RedFormat; tx.wrapS = tx.wrapT = tx.wrapR = THREE.RepeatWrapping;
+  tx.minFilter = THREE.LinearMipmapLinearFilter; tx.magFilter = THREE.LinearFilter; tx.generateMipmaps = true; tx.needsUpdate = true; return tx;
+}
 let clouds = null, U = null, earthMesh = null, inXR = false, demU16 = null, animSet = null; const preQ = [];
 const ANIM = !!(CFG.layers && CFG.frames && CFG.frames.length > 1);
 const earthGeo = new THREE.SphereGeometry(1, 256, 128);
 let earthGeoT = null, earthGeoTX = null, cloudGeo = null, cloudGeoXR = null;
-const shells = []; let shellGeo = null, shellGeoXR = null, depthOn = false, cloudsFull = null, cloudsLite = null;
+const shells = []; let shellGeo = null, shellGeoXR = null, depthOn = false, cloudsFull = null, cloudsXR = null, cloudsLite = null;
 // automatic quality in VR, while the headset misses its frame rate: level 0 = 2 depth layers, 1 = 1 layer, 2 = depth paused,
-// 3 = lighter top clouds; it steps back up when the frame rate recovers. force: set by the benchmark
+// 3 = top clouds without billow noise; it steps back up when the frame rate recovers. force: set by the benchmark
 const XQ = { level: 0, force: null, low: 0, good: 0, grace: 0, upWait: 6, lastUp: -1e9, drops: 0, worst: 0, res: 1, resForced: false, t0: 0 };
 const xqLevel = () => XQ.force ?? XQ.level, xqLayers = () => depthOn ? Math.max(0, 2 - xqLevel()) : 0;
 if (CFG.layers) {
@@ -135,7 +152,7 @@ if (CFG.layers) {
   const sT = CFG.soft ? TL.load($('csoft').src) : hT, lT = CFG.soft ? TL.load($('clight').src) : hT;
   for (const t of [sT, lT]) { t.generateMipmaps = false; t.minFilter = THREE.LinearFilter; t.wrapS = THREE.RepeatWrapping; }
   U = { uGround: { value: tex }, uAlpha: { value: aT }, uHeight: { value: hT }, uSun: { value: sun },
-        uSoft: { value: sT }, uLight: { value: lT }, uSoftOn: { value: CFG.soft ? 1 : 0 }, uNoise: { value: noiseTex(CFG.soft ? 64 : 2) },
+        uSoft: { value: sT }, uLight: { value: lT }, uSoftOn: { value: CFG.soft ? 1 : 0 }, uNoise: { value: noiseTex(CFG.soft ? 64 : 2) }, uNoise1: { value: null },
         uExag: { value: CFG.exag }, uZmax: { value: CFG.zmax / 6371000 }, uShadow: { value: 1 }, uClouds: { value: 1 },
         // terrain: DEM normalised 0..1 over 0..dem.max metres; uTerr = exaggeration while terrain is shown, else 0
         uDem: { value: dem0 }, uTerr: { value: 0 }, uDemK: { value: CFG.dem ? CFG.dem.max / 6371000 : 0 },
@@ -263,7 +280,14 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
       #define SHADE(c) (c)
       #define SHA(a) (a)
 #endif
-#ifndef LITE
+#if defined(LITE) || defined(NONOISE)
+      // VR depth layers, and the top surface at the lightest quality step: no billow noise. On a Quest 2 every 3D-texture read
+      // per pixel costs several milliseconds a frame (benchmark, 20 Dec 2026)
+      float fbm(vec3 p,float fw){return .5;}
+#elif defined(XR1)
+      uniform sampler3D uNoise1;            // VR: the three octaves pre-summed in one mip-mapped texture, one read instead of three
+      float fbm(vec3 p,float fw){return texture(uNoise1,p).r;}
+#else
       float fbm(vec3 p,float fw){           // 3 octaves of tileable noise; octaves finer than a pixel fade to their mean
         float n=0.,amp=.6;
 #ifndef OCT
@@ -271,8 +295,6 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
 #endif
         for(int i=0;i<OCT;i++){n+=amp*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5);p*=2.07;fw*=2.07;amp*=.5;}
         return clamp(.5+n*2.2,0.,1.);}
-#else
-      float fbm(vec3 p,float fw){return clamp(.5+1.32*(1.-smoothstep(.35,.8,fw))*(texture(uNoise,p).r-.5),0.,1.);}   // one octave
 #endif
       void main(){
 #ifdef LITE
@@ -319,9 +341,9 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
       }` }));
   clouds.renderOrder = 1; world.add(clouds);
   // cloud depth: the same shaders with SHELL defined, one mesh per layer, drawn bottom-up before the top surface
-  // VR, last automatic-quality step: the top surface with two billow octaves instead of three
-  cloudsFull = clouds.material; cloudsLite = clouds.material.clone(); cloudsLite.uniforms = U;
-  cloudsLite.fragmentShader = '#define OCT 2\n' + clouds.material.fragmentShader;
+  // VR: the top surface reads its billows from one pre-summed texture (XR1); at the last automatic-quality step, none at all (NONOISE)
+  const variant = def => { const m = clouds.material.clone(); m.uniforms = U; m.fragmentShader = `#define ${def}\n` + clouds.material.fragmentShader; return m; };
+  cloudsFull = clouds.material; cloudsXR = variant('XR1'); cloudsLite = variant('NONOISE');
   // in VR the layers use a lighter version of the shader (LITE): one noise octave, no bump or silver lining
   const shellMat = lite => new THREE.ShaderMaterial({ uniforms: { ...U, uS: { value: 0 } }, transparent: true, depthWrite: false,
     vertexShader: '#define SHELL\n' + clouds.material.vertexShader,
@@ -341,7 +363,7 @@ function setMeshes() {          // finer Earth mesh only while terrain is shown;
     : inXR ? (earthGeoTX ||= new THREE.SphereGeometry(1, 384, 192)) : (earthGeoT ||= new THREE.SphereGeometry(1, 768, 384));
   clouds.geometry = inXR ? (cloudGeoXR ||= new THREE.SphereGeometry(1, 384, 192)) : cloudGeo;   // ~150k triangles, not ~1M
   const n = inXR ? xqLayers() : 4;                // cloud depth: 4 layers on a screen, up to 2 in VR (lighter meshes and shader)
-  clouds.material = inXR && xqLevel() >= 3 ? cloudsLite : cloudsFull;
+  clouds.material = !inXR ? cloudsFull : xqLevel() >= 3 ? cloudsLite : cloudsXR;
   shells.forEach((m, i) => {
     m.material = inXR && m.userData.lite ? m.userData.lite : m.userData.full;
     m.visible = depthOn && i < n; m.material.uniforms.uS.value = (i + 1) / (n + 1);
@@ -968,6 +990,7 @@ function startXR(s) {
   const fr = parseFloat(QS.get('vrres')); XQ.resForced = fr > .3 && fr <= 1.5;
   XQ.res = XQ.resForced ? fr : (VRRES.includes(+store.get('globeVrRes')) ? +store.get('globeVrRes') : 1);
   r.xr.setFramebufferScaleFactor(XQ.res);
+  if (CFG.soft && U && !U.uNoise1.value) U.uNoise1.value = noiseTex1();
   precompileXR();
   inXR = true; setMeshes(); XQ.grace = 3; fpsSync();
   starMat.uniforms.uPx.value = .5; starMat.uniforms.uK.value = .35;
@@ -983,9 +1006,9 @@ const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { 
 function precompileXR() {
   if (!clouds) return;
   const keep = shells.map(m => [m.visible, m.material]), kc = clouds.material, kv = clouds.visible, kh = holder.visible;
-  holder.visible = clouds.visible = true; clouds.material = cloudsLite;
+  holder.visible = clouds.visible = true; clouds.material = cloudsXR;
   shells.forEach(m => { if (m.userData.lite) { m.material = m.userData.lite; m.visible = true; } });
-  try { r.compile(sc, cam); } catch (e) { console.warn(e); }
+  try { r.compile(sc, cam); clouds.material = cloudsLite; r.compile(sc, cam); } catch (e) { console.warn(e); }
   clouds.material = kc; clouds.visible = kv; holder.visible = kh; shells.forEach((m, i) => { m.visible = keep[i][0]; m.material = keep[i][1]; });
 }
 function endXR() {
@@ -1167,7 +1190,7 @@ function xrFrame(frame, dt) {
     const a = age < 5000 ? 1 : 1 - (age - 5000) / 1000; pk.sp.material.opacity = a; pk.rg.material.opacity = a; pk.rg.lookAt(eye);
   }
 }
-window.globe = { XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh, BENCH, runBench, benchMesh, hovMesh, r, get clouds() { return clouds; }, cloudsLite };   // handle for debugging in the headset's console
+window.globe = { XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh, BENCH, runBench, benchMesh, hovMesh, r, get clouds() { return clouds; }, get cloudsLite() { return cloudsLite; }, get cloudsXR() { return cloudsXR; }, noiseTex1 };   // handle for debugging in the headset's console
 
 const tmp = new THREE.Vector3(), cpos = new THREE.Vector3(), clock = new THREE.Clock();
 r.setAnimationLoop((t, frame) => {
