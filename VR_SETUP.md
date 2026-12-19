@@ -66,5 +66,7 @@ address to turn this off). On Quest a pointing ray comes from each hand, with a 
 the globe; on Vision Pro there is no hand ray, because a pinch acts on what you look at.
 
 The panel's top two rows toggle Clouds, 3D tops, Soft, Depth, Shadows, Terrain, Stars, Constellations, Lat/lon grid
-and City pin. Depth (see-through layers that make clouds look solid from the side) draws 2 layers in VR; if Quest 2
-stutters with Depth and Terrain both on, turn one of them off.
+and City pin; the bottom row has Spin, Size −/+, Face *city* and FPS. Depth (see-through layers that make clouds look
+solid from the side) draws up to 2 layers in VR with a lighter shader, and steps down by itself (2 → 1 → paused) while
+the headset misses its frame rate, coming back when it keeps up. FPS shows a readout above the panel: frames per second
+(green at the headset's target, 72 Hz on Quest 2 by default; amber, then red below it) and how many depth layers are on.
