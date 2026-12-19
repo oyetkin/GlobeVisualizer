@@ -72,7 +72,9 @@ clouds look solid from the side) draws up to 2 layers in VR with a lighter shade
 Performance in VR:
 - The page asks the headset for 72 Hz (a Quest 2 may otherwise run the browser at 90 Hz). Add `?hz=90` to keep 90.
 - Automatic quality: while the headset misses its frame rate it steps down every 2 s: 2 depth layers → 1 → depth paused →
-  lighter top clouds; it steps back up when the frame rate holds.
+  top clouds without billow noise; it steps back up when the frame rate holds. In VR the top surface reads its billows from one
+  pre-summed noise texture (the page on a screen uses three reads), and depth layers carry no billow noise: on a Quest 2
+  each 3D-texture read per pixel costs several milliseconds a frame.
 - Render resolution is chosen when you enter VR: 100%, 85% or 70%. If a session needed the lightest step, the next one
   starts one step lower; after a session (20 s or more) that never had to step down, one step higher. Add `?vrres=0.8`
   (any value) to fix it. The page remembers this in the browser.
