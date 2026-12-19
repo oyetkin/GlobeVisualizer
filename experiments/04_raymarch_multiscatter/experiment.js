@@ -16,10 +16,10 @@ const MARCH = shade => `uniform int uLSteps; out vec4 o;
         t += st; }
       col = col * T + L; }
     o = vec4(tonemap(col), 1.); }`;
-const RUN = shade => Lab.run({ steps: 64, stepsLabel: "View steps", stepsMin: 8, stepsMax: 160,
+const RUN = shade => Lab.run({ opaque: true, steps: 64, stepsLabel: "View steps", stepsMin: 8, stepsMax: 160,
   controls(lab) { lab.P.lsteps = lab.qn("lsteps", 6); lab.slider("lsteps", "Light steps", 1, 12, 1, false); },
   init(lab) { this.prog = lab.program(lab.FSQ, lab.COMMON + MARCH(shade), "raymarch"); },
-  frame(lab) { lab.gl.disable(lab.gl.BLEND); lab.fullscreen(this.prog, p => lab.gl.uniform1i(p.u("uLSteps"), lab.P.lsteps)); } });
+  frame(lab) { if (!lab.overlay) lab.gl.disable(lab.gl.BLEND); lab.fullscreen(this.prog, p => lab.gl.uniform1i(p.u("uLSteps"), lab.P.lsteps)); } });
 RUN(`// water-droplet phase function: Henyey-Greenstein forward peak blended with Draine's function (Jendersie & d'Eon's fit, 12 um droplets)
   float mie(float c){ const float dm = 12.;
     float gH = exp(-.0990567 / (dm - 1.67154)), gD = exp(-2.20679 / (dm + 3.91029) - .428934), al = exp(3.62489 - 8.29288 / (dm + 5.52825)), w = exp(-.599085 / (dm - .641583) - .665888);

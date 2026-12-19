@@ -1,6 +1,6 @@
 // 05 baked volume: density and light live in a small 3D texture; the view ray needs one texture read per step.
 Lab.run({
-  bake: true, steps: 48, stepsLabel: 'View steps', stepsMin: 6, stepsMax: 128,
+  opaque: true, bake: true, steps: 48, stepsLabel: 'View steps', stepsMin: 6, stepsMax: 128,
   init(lab) {
     this.prog = lab.program(lab.FSQ, lab.COMMON + `out vec4 o;
       void main(){ ${lab.RAY}
@@ -14,5 +14,5 @@ Lab.run({
           col = col * T + L; }
         o = vec4(tonemap(col), 1.); }`, 'baked volume');
   },
-  frame(lab) { lab.gl.disable(lab.gl.BLEND); lab.fullscreen(this.prog); },
+  frame(lab) { if (!lab.overlay) lab.gl.disable(lab.gl.BLEND); lab.fullscreen(this.prog); },
 });

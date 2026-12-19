@@ -16,10 +16,10 @@ const MARCH = shade => `uniform int uLSteps; out vec4 o;
         t += st; }
       col = col * T + L; }
     o = vec4(tonemap(col), 1.); }`;
-const RUN = shade => Lab.run({ steps: 64, stepsLabel: "View steps", stepsMin: 8, stepsMax: 160,
+const RUN = shade => Lab.run({ opaque: true, steps: 64, stepsLabel: "View steps", stepsMin: 8, stepsMax: 160,
   controls(lab) { lab.P.lsteps = lab.qn("lsteps", 6); lab.slider("lsteps", "Light steps", 1, 12, 1, false); },
   init(lab) { this.prog = lab.program(lab.FSQ, lab.COMMON + MARCH(shade), "raymarch"); },
-  frame(lab) { lab.gl.disable(lab.gl.BLEND); lab.fullscreen(this.prog, p => lab.gl.uniform1i(p.u("uLSteps"), lab.P.lsteps)); } });
+  frame(lab) { if (!lab.overlay) lab.gl.disable(lab.gl.BLEND); lab.fullscreen(this.prog, p => lab.gl.uniform1i(p.u("uLSteps"), lab.P.lsteps)); } });
 RUN(`// Nubis lighting: Beer's law with a floor so dense cloud never goes black, less in-scattering at thin edges and near the
   // base ("powder" / depth and vertical probability), Henyey-Greenstein with a narrow silver-lining lobe, height-based ambient
   vec3 shade(vec3 p, float d, float hr, float tau, float c, vec3 f){

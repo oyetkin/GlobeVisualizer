@@ -300,7 +300,7 @@ Lab.run({
         o = vec4(tonemap(bakedLight(v, dot(rd, uSun))) * a, a); }`, 'shells');
   },
   frame(lab) {
-    const gl = lab.gl, K = lab.P.steps | 0, dy = lab.S.ymax / K, p = this.prog; lab.drawGround();
+    const gl = lab.gl, K = lab.P.steps | 0, dy = lab.S.ymax / K, p = this.prog; if (!lab.overlay) lab.drawGround();   // in an overlay page the scene is already drawn
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.useProgram(p); lab.common(p); gl.uniform1f(p.u('uDy'), dy); gl.bindVertexArray(lab.tri);
     const draw = i => { gl.uniform1f(p.u('uY'), (i + .5) * dy); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); };
     const kc = Math.min(K, Math.max(0, Math.floor(lab.S.eye[1] / dy)));     // far to near: layers above the eye from the top down, then those below from the bottom up

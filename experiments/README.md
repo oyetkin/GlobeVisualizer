@@ -1,6 +1,6 @@
 # Cloud experiments
 
-Six ways (and three overlays of them) to turn a flat satellite cloud sample into 3D clouds, side by side, to pick one for the VR globe.
+Six ways (and five overlays of them) to turn a flat satellite cloud sample into 3D clouds, side by side, to pick one for the VR globe.
 Each experiment takes a **cloud PNG** and writes one self-contained HTML5 page (WebGL2, no libraries, about 0.4 MB).
 
 - Write-up with pictures, references and a recommendation: [cloud_experiment_results.pdf](cloud_experiment_results.pdf)
@@ -44,12 +44,18 @@ Grey + alpha PNG: **alpha = cloud opacity, grey = cloud-top height** (0..255 = 0
 | 07 | `07_baked_volume_plus_billboards` | Overlay: 05 with the sprites of 06 blended over it | 05 + 06 |
 | 08 | `08_multiscatter_plus_billboards` | Overlay: 04 with the sprites of 06 blended over it | 04 + 06 |
 | 09 | `09_shells_plus_billboards` | Overlay: 02 with the sprites of 06 blended over it | 02 + 06 |
+| 10 | `10_baked_volume_plus_multiscatter` | Overlay: 05 cross-faded with 04 | 05 + 04 |
+| 11 | `11_baked_volume_plus_shells` | Overlay: 05 with the layers of 02 blended over it | 05 + 02 |
 
-The overlays (07 to 09) have a **Merge** slider: 0 is the volume method alone, 0.5 is both at full strength, 1 is the sprites alone
-(`?merge=0.35` in the address; 0.35 is the start value). Their code is `lab/overlay.js`, which runs two experiments in one page.
+The overlays (07 to 11) run two experiments in one page (`lab/overlay.js`) and have a **Merge** slider: 0 is the first method
+alone, 1 is the second alone (`?merge=0.35` in the address).
+- Second method see-through (sprites, shells: 07, 08, 09, 11): 0.5 is both at full strength; toward either end the other thins
+  out. Start value 0.35.
+- Second method fills the screen (10): Merge is a cross-fade of the two pictures. Start value 0.5. Between the ends the page
+  pays for both ray marches.
 
 ![overlays](results/overlays_closeup.png)
-*Overlays at Merge 0.35, low view. Columns: 07, 08, 09. Rows: West Africa, typhoon, Southern Ocean front.*
+*Overlays at their start values, low view. Columns: 07, 08, 09, 10, 11. Rows: West Africa, typhoon, Southern Ocean front.*
 
 All share one cloud model (`shape()` in `lab/viewer.js`): measured coverage and top, an estimated base (deep where cloud is opaque,
 a thin sheet where it is faint), a rounded vertical profile, Perlin-Worley noise that bends the outline and erodes low-coverage
@@ -59,7 +65,7 @@ cloud, and finer Worley noise at the edges. The 3D noise is generated on the GPU
 
 - `lab/cloudlab.py` reads the PNG, prepares the maps (R coverage, G top, B base) and writes the page.
 - `lab/viewer.js` is the shared runtime: camera, controls, noise, optional volume bake, shared GLSL, FPS meter.
-- `NN_name/make.py` + `experiment.js` are one experiment each (07 to 09 have only `make.py`: they combine two others through `lab/overlay.js`). `samples/` holds the inputs, `results/` the stills and
+- `NN_name/make.py` + `experiment.js` are one experiment each (07 to 11 have only `make.py`: they combine two others through `lab/overlay.js`). `samples/` holds the inputs, `results/` the stills and
   `make_report.py` (rebuilds the PDF), `gallery/` the built pages.
 
 Limits: flat patch, not yet the sphere; cloud bases are estimated; samples are about 10 km per pixel, so everything finer is
