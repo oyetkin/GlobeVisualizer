@@ -27,6 +27,10 @@
 #                         from GitHub into cache/ next to this script, or $GLOBE_CACHE)
 #       --terrain-on      start the page with terrain shown
 #       --depth-on        start with 'Cloud depth' (stacked see-through cloud layers) switched on
+#       --stylized        lightweight, stylized page: a plain textured Earth with the clouds as two smooth see-through
+#                         spheres above it (high cloud: cirrus and storm tops; low and middle cloud), split by the
+#                         measured cloud-top height. No relief, no terrain data, no soft-cloud data; light enough for
+#                         a Quest 2 at full frame rate. Default output name ends in _stylized.html
 #       --hard-clouds     skip the display softening of the clouds (rounded tops, baked cloud self-shadow and
 #                         folds); by default it is baked in and the page has a 'Soft clouds' checkbox
 #   -t, --title TEXT      caption title   (default from the YYYYMMDDTHHMMZ stamp in the name)
@@ -45,7 +49,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENDOR="$HERE/vendor"; THREE_VER=0.160.0; CEL_VER=0.7.35
-TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1; DEPTH_ON=0
+TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1; DEPTH_ON=0; STYL=0
 BUILD=(); DOBUILD=0; ANIM=0; FRAMES=()
 
 while [[ $# -gt 0 ]]; do
@@ -63,6 +67,7 @@ while [[ $# -gt 0 ]]; do
     --dem) DEM="$2"; shift 2;;
     --terrain-on) TERRAIN_ON=1; shift;;
     --hard-clouds) SOFT=0; shift;;
+    --stylized) STYL=1; SOFT=0; DEM=none; shift;;
     --animate) ANIM=1; shift;;
     --depth-on) DEPTH_ON=1; shift;;
     -t|--title) TITLE="$2"; shift 2;;
@@ -70,7 +75,7 @@ while [[ $# -gt 0 ]]; do
     -w|--width) WIDTH="$2"; shift 2;;
     -q|--quality) QUALITY="$2"; shift 2;;
     -b|--build) shift; DOBUILD=1; BUILD=("$@"); break;;
-    -h|--help) sed -n '2,48p' "$0"; exit 0;;
+    -h|--help) sed -n '2,52p' "$0"; exit 0;;
     *) TEX="$1"; FRAMES+=("$1"); shift;;
   esac
 done
@@ -148,7 +153,7 @@ fi
 
 STAMP=$(basename "$TEX" | grep -oE '[0-9]{8}T[0-9]{4}Z' || true)
 
-GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" GLOBE_DEPTH_ON="$DEPTH_ON" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
+GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" GLOBE_DEPTH_ON="$DEPTH_ON" GLOBE_STYLIZED="$STYL" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
 import base64, datetime as dt, html, io, json, os, re, sys, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 tex, out, vendor, stamp, title, sub, width, quality, city, pin, star_r, stars_on, tz_name, exag, flat, cdn = sys.argv[1:17]
@@ -436,12 +441,13 @@ if stamp:
 title = title or label; sub = sub or ""
 if not out:
     span = f"{frames_cfg[0]['iso'][:16].replace('-', '').replace(':', '')}Z-{stamp}" if frames_cfg else (stamp or 'globe')
-    out = f"earth_{span}_{re.sub(r'[^A-Za-z0-9]+', '_', norm(label) or 'pin')}{'_anim' if frames_cfg else ''}.html"
+    out = f"earth_{span}_{re.sub(r'[^A-Za-z0-9]+', '_', norm(label) or 'pin')}{'_anim' if frames_cfg else ''}{'_stylized' if os.environ.get('GLOBE_STYLIZED') == '1' else ''}.html"
 
 cfg = {"iso": iso, "lat": lat, "lon": lon, "label": label, "starR": float(star_r), "starsOn": stars_on == "1",
        "layers": bool(layers), "exag": float(exag),
        "sun": lmeta["sun"] if layers else None, "zmax": lmeta.get("height_max_m", 20000) if layers else 20000,
-       "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1", "soft": bool(soft_shape), "frames": frames_cfg, "tz": tz, "depthOn": os.environ.get("GLOBE_DEPTH_ON") == "1"}
+       "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1", "soft": bool(soft_shape), "frames": frames_cfg, "tz": tz, "depthOn": os.environ.get("GLOBE_DEPTH_ON") == "1",
+       "stylized": bool(layers) and os.environ.get("GLOBE_STYLIZED") == "1"}
 sky = (vendor / "sky.json").read_text(encoding="utf-8")
 js = lambda p: "data:text/javascript;base64," + base64.b64encode(p.read_bytes()).decode()
 safe = lambda s: s.replace("</", "<\\/")
@@ -466,7 +472,7 @@ html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 sy
 button{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:0 14px;min-height:44px;font:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offset:2px}
 #opts{background:rgba(8,16,30,.78);border:1px solid #1e3350;border-radius:10px;padding:6px 12px}
-#opts label{display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer}
+#opts label{display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer}#opts label[hidden]{display:none}
 #opts input{width:18px;height:18px;accent-color:#4fb3e8}
 #opts hr{border:0;border-top:1px solid #1e3350;margin:4px 0}
 #opts .rng{flex-wrap:wrap;gap:4px 8px}#opts .rng input{width:150px;height:28px}#opts output{min-width:2.5em;color:#9cc3ff}
@@ -506,6 +512,8 @@ body.explore #c{cursor:crosshair}
       <label><input type="checkbox" id="o3d" checked> 3D cloud tops</label>
       <label title="Rounded tops, billowy edges and richer light, for display; off shows the clouds as measured"><input type="checkbox" id="oSoft" checked> Soft clouds</label>
       <label title="See-through layers between an estimated cloud base and the measured top: cloud sides and thickness at the globe's edge and up close (cloud bases are estimated)"><input type="checkbox" id="oStack"> Cloud depth</label>
+      <label hidden title="Cloud with tops above about 6.5 km: cirrus and the tops of storms"><input type="checkbox" id="oHi" checked> High clouds</label>
+      <label hidden title="Cloud with tops below about 6.5 km, and the body of deep storm cloud"><input type="checkbox" id="oLo" checked> Low and middle clouds</label>
       <label><input type="checkbox" id="oShd" checked> Cloud shadows</label>
       <label><input type="checkbox" id="oTer" disabled> Terrain (relief)</label>
       <label class="rng" for="oExag">Height × <output id="exv"></output><input type="range" id="oExag" min="1" max="60" step="1"></label>
@@ -583,6 +591,7 @@ let clouds = null, U = null, earthMesh = null, inXR = false, demU16 = null, anim
 const ANIM = !!(CFG.layers && CFG.frames && CFG.frames.length > 1);
 const earthGeo = new THREE.SphereGeometry(1, 256, 128);
 let earthGeoT = null, earthGeoTX = null, cloudGeo = null, cloudGeoXR = null;
+let sty = null;                                    // --stylized: the two cloud spheres [low and middle, high]
 const shells = []; let shellGeo = null, shellGeoXR = null, depthOn = false, cloudsFull = null, cloudsXR = null, cloudsLite = null;
 // automatic quality in VR, while the headset misses its frame rate: level 0 = 2 depth layers, 1 = 1 layer, 2 = depth paused,
 // 3 = top clouds without billow noise; it steps back up when the frame rate recovers. force: set by the benchmark
@@ -800,6 +809,35 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
     const m = new THREE.Mesh(cloudGeo, shellMat(false)); m.userData.full = m.material; if (i < 2) m.userData.lite = shellMat(true);
     m.visible = false; m.renderOrder = .5 + i * .1; world.add(m); shells.push(m);
   }
+  // stylized page (--stylized): no relief at all. The clouds are two smooth see-through spheres over a plain textured Earth,
+  // drawn at 2 km and 10 km (times Height x): low and middle cloud, and high cloud (tops above ~6.5 km: cirrus, storm tops),
+  // split by the measured cloud-top height. Deep, opaque high cloud is on both, so storms read as towers between the levels.
+  // Per pixel: three 2D texture reads and no 3D-texture read; per vertex: nothing but the projection.
+  if (CFG.stylized) {
+    const geo = new THREE.SphereGeometry(1, 96, 48);
+    sty = [0, 1].map(hi => {
+      const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: { ...U, uHi: { value: hi } }, transparent: true, depthWrite: false,
+        vertexShader: `uniform float uExag,uHi;varying vec2 vUv;varying vec3 vN;
+          void main(){vUv=uv;vN=normalize(position);gl_Position=projectionMatrix*modelViewMatrix*vec4(vN*(1.+mix(2.,10.,uHi)/6371.*max(uExag,1.)),1.);}`,
+        fragmentShader: `${ANI}uniform sampler2D uAlpha,uHeight;uniform vec3 uSun;uniform float uHi;varying vec2 vUv;varying vec3 vN;
+          void main(){
+            float a=WT(uAlpha,uAlpha2,vUv).r; if(a<.01) discard;
+            float km=WT(uHeight,uHeight2,vUv).r*${(CFG.zmax / 1000).toFixed(1)};
+            float hi=smoothstep(5.5,7.5,km), deep=smoothstep(.72,.95,a);
+            a*=uHi>.5?hi*.92:max(1.-hi,deep); if(a<.01) discard;
+            float cs=dot(vN,uSun), day=smoothstep(-.12,.10,cs);
+            // the only shading: taller cloud a little brighter, and slopes facing the sun brighter than those facing away
+            // (one more read of the height map, a step toward the sun), so solid cloud keeps its structure
+            vec3 e=normalize(vec3(-vN.z,0.,vN.x)+1e-5), nn=cross(vN,e); float cl=max(sqrt(1.-vN.y*vN.y),.2);
+            float km2=WT(uHeight,uHeight2,vUv+vec2(dot(uSun,e)/(6.2832*cl),dot(uSun,nn)/3.1416)*.004).r*${(CFG.zmax / 1000).toFixed(1)};
+            float relief=clamp(1.+.1*(km-km2),.7,1.1)*mix(.86,1.,uHi>.5?smoothstep(6.,15.,km):smoothstep(0.,6.5,km));
+            vec3 sunC=mix(vec3(1.,.72,.5),vec3(1.),smoothstep(.02,.28,cs));
+            vec3 cd=sunC*(uHi>.5?vec3(.97,.98,1.):vec3(.93,.94,.96))*(.82+.18*smoothstep(0.,.5,cs))*relief, cn=(uHi>.5?vec3(.42,.5,.62):vec3(.34,.4,.5))*mix(1.,relief,.5);
+            gl_FragColor=vec4(mix(cn,cd,day),a);}` }));
+      m.renderOrder = 1 + hi * .2; world.add(m); return m;
+    });
+    clouds.visible = false;
+  }
 } else {
   tex.colorSpace = THREE.SRGBColorSpace;
   world.add(new THREE.Mesh(earthGeo, new THREE.MeshBasicMaterial({ map: tex })));
@@ -939,9 +977,10 @@ if (CFG.layers) {
     const on = $('oCld').checked, d3 = $('o3d').checked, e = +$('oExag').value, ter = $('oTer').checked && !!demU16;
     clouds.visible = on; U.uClouds.value = on ? 1 : 0; U.uShadow.value = $('oShd').checked ? 1 : 0;
     U.uExag.value = d3 ? e : 0; U.uTerr.value = ter ? e : 0; $('exv').textContent = e;
+    if (sty) { clouds.visible = false; U.uExag.value = e; sty[0].visible = on && $('oLo').checked; sty[1].visible = on && $('oHi').checked; }
     const soft = CFG.soft && $('oSoft').checked; U.uSoftOn.value = soft ? 1 : 0;
-    $('o3d').disabled = $('oShd').disabled = $('oSoft').disabled = !on; $('oExag').disabled = !((on && d3) || ter);
-    const wasDepth = depthOn; $('oStack').disabled = !on || !d3; depthOn = on && d3 && $('oStack').checked;
+    $('o3d').disabled = $('oShd').disabled = $('oSoft').disabled = $('oHi').disabled = $('oLo').disabled = !on; $('oExag').disabled = sty ? !on : !((on && d3) || ter);
+    const wasDepth = depthOn; $('oStack').disabled = !on || !d3; depthOn = on && d3 && $('oStack').checked && !sty;
     if (depthOn && !wasDepth) XQ.level = 0;            // switched on by hand: start again from full depth
     if (!depthOn && XQ.level < 2) XQ.level = 2;
     pinG.position.copy(P(CFG.lat, CFG.lon, ter ? demAt(CFG.lat, CFG.lon) / 6371000 * e : 0));   // pin stands on the ground
@@ -949,11 +988,13 @@ if (CFG.layers) {
     const what = [on && d3 && 'cloud heights', ter && 'terrain'].filter(Boolean).join(' and ');
     $('exnote').textContent = (what ? `${what[0].toUpperCase() + what.slice(1)} exaggerated ×${e}. ` : '')
       + (on && soft ? 'Cloud shapes softened and textured for display. ' : '') + (depthOn ? 'Cloud bases estimated. ' : '');
+    if (sty) $('exnote').textContent = on ? `Stylized: clouds are flat sheets on two levels (2 km and 10 km, drawn ×${e} higher), not at their measured heights.` : '';
     if (inXR) drawPanel();
   };
   if (!CFG.soft) $('oSoft').closest('label').hidden = true;
+  if (sty) { for (const id of ['o3d', 'oSoft', 'oStack', 'oTer']) $(id).closest('label').hidden = true; for (const id of ['oHi', 'oLo']) $(id).closest('label').hidden = false; }
   $('oStack').checked = !!CFG.depthOn;
-  ['oCld', 'o3d', 'oShd', 'oExag', 'oTer', 'oSoft', 'oStack'].forEach(id => $(id).addEventListener('input', csync)); csync();
+  ['oCld', 'o3d', 'oShd', 'oExag', 'oTer', 'oSoft', 'oStack', 'oHi', 'oLo'].forEach(id => $(id).addEventListener('input', csync)); csync();
   // terrain: uint16 metres, zlib-compressed, base64 in the page; decoded once into a half-float texture
   if (!CFG.dem) $('oTer').closest('label').hidden = true;
   else (async () => {
@@ -1194,6 +1235,13 @@ const BTN = [
   ['Benchmark', () => BENCH.run, () => runBench(), null, 5, 3, cell6],
 ].map(([text, on, act, dis, col, row, at]) => ({ text, on, act, dis, ...at(col, row) }));
 BTN.find(b => b.text === 'Benchmark').label = () => BENCH.run ? 'Stop' : BENCH.shown ? 'Close' : 'Benchmark';
+if (CFG.stylized) {                                // stylized page: High / Low cloud buttons replace 3D tops, Soft, Depth and Terrain
+  const keep = BTN.filter(b => !['3D tops', 'Soft', 'Depth', 'Terrain'].includes(b.text)), at = (t, c, r) => Object.assign(keep.find(b => b.text === t), cell5(c, r));
+  BTN.length = 0; BTN.push(...keep,
+    { text: 'High clouds', on: () => $('oHi').checked, act: () => flip('oHi', 'input'), dis: noClouds, ...cell5(1, 0) },
+    { text: 'Low clouds', on: () => $('oLo').checked, act: () => flip('oLo', 'input'), dis: noClouds, ...cell5(2, 0) });
+  at('Shadows', 3, 0); at('Stars', 0, 1); at('Constellations', 1, 1); at('Lat/lon grid', 2, 1); at('City pin', 3, 1);
+}
 BTN.push({ text: 'Exit VR', act: () => XR.session && XR.session.end(), x: PW - 230, y: 22, w: 206, h: 72 });
 if (ANIM) BTN.push({ text: 'Play', label: () => AN.playing ? 'Pause' : 'Play', on: () => AN.playing, act: () => AN.toggle(), ...cell(0, 4) });
 // Height × slider (row 3): drag along the track with a pinch or trigger; drives the page's own slider
@@ -1268,7 +1316,7 @@ function fpsSync() {
   benchMesh.visible = BENCH.shown && !!XR.session; $('bench').textContent = BENCH.run ? 'Stop benchmark' : BENCH.shown ? 'Close results' : 'Run benchmark';
   if (FPS.on) showFps(); if (panel.visible) drawPanel();
 }
-const lvlText = () => !CFG.layers ? '' : !depthOn ? `depth off${xqLevel() >= 3 ? ' · light clouds' : ''}`
+const lvlText = () => !CFG.layers ? '' : CFG.stylized ? 'stylized' : !depthOn ? `depth off${xqLevel() >= 3 ? ' · light clouds' : ''}`
   : (xqLayers() ? `depth ${xqLayers()} layer${xqLayers() > 1 ? 's' : ''}` : 'depth paused') + (xqLevel() >= 3 ? ' · light clouds' : '');
 function showFps() {
   const f = FPS.fps, q = f / fpsTarget(), col = !f ? '#cfe8ff' : q >= .95 ? '#7ee08a' : q >= .8 ? '#ffc35a' : '#ff6b6b';
@@ -1304,11 +1352,16 @@ function fpsTick(t) {                                    // t: frame time in ms 
 }
 // benchmark: the same view with features switched off one at a time; each step settles 1 s, then measures 2.5 s
 const BENCH = { run: false, shown: false, res: [], cur: null, frame(ms) { if (this.cur) { this.cur.f.push(ms); } }, gpu(ms) { if (this.cur) this.cur.g.push(ms); } };
-const BOX = ['oCld', 'o3d', 'oSoft', 'oStack', 'oShd', 'oTer', 'oStars', 'oCons'];
+const BOX = ['oCld', 'o3d', 'oSoft', 'oStack', 'oShd', 'oTer', 'oStars', 'oCons', 'oHi', 'oLo'];
 function setBox(id, v) { const e = $(id); if (!e || e.checked === v) return; e.checked = v; e.dispatchEvent(new Event(/oStars|oCons/.test(id) ? 'change' : 'input')); }
 function benchSteps() {
   const ter = !!demU16, xr = !!XR.session, all = { oCld: true, o3d: true, oSoft: !!CFG.soft, oStack: true, oShd: true, oTer: ter, oStars: true, oCons: true };
   const S = [];
+  if (CFG.stylized) {
+    const a = { oCld: true, oHi: true, oLo: true, oShd: true, oStars: true, oCons: true };
+    return [['Everything', a, null], ['High clouds off', { ...a, oHi: false }, null], ['Cloud shadows off', { ...a, oShd: false }, null],
+      ['Clouds off', { ...a, oCld: false }, null], ['Stars off', { ...a, oStars: false }, null], ['Bare globe', { ...a, oCld: false, oStars: false }, null]];
+  }
   if (CFG.layers) {
     S.push([xr ? 'Everything, depth 2 layers' : 'Everything, depth 4 layers', all, 0]);
     if (xr) S.push(['Depth 1 layer', all, 1]);
@@ -1452,7 +1505,7 @@ const VRRES = [1, .85, .7];
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
 // the VR-only shader versions are prepared before the session starts, not the first time they are needed
 function precompileXR() {
-  if (!clouds) return;
+  if (!clouds || sty) return;                    // the stylized page has no VR-only shader versions
   const keep = shells.map(m => [m.visible, m.material]), kc = clouds.material, kv = clouds.visible, kh = holder.visible;
   holder.visible = clouds.visible = true; clouds.material = cloudsXR;
   shells.forEach(m => { if (m.userData.lite) { m.material = m.userData.lite; m.visible = true; } });

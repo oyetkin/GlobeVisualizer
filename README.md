@@ -13,6 +13,11 @@ seconds to load). [`docs/izmir.html`](docs/izmir.html) is the same file; downloa
 Opened in Meta Quest Browser or in Safari on Apple Vision Pro, the same page has an **Enter VR** button
 (see [In VR](#in-vr-proof-of-concept)).
 
+**[▶ Alternate stylized page](https://oyetkin.github.io/GlobeVisualizer/docs/izmir_stylized.html)**: a lightweight version of the
+same globe, made with `--stylized`. The Earth is a plain textured sphere and the clouds are two smooth see-through spheres
+above it: high cloud (tops above about 6.5 km: cirrus and storm tops) and low and middle cloud, split by the measured cloud-top
+height. No cloud relief, no terrain, no cloud depth; it is meant to hold full frame rate in a Quest 2 headset.
+
 ## Example: İzmir, Turkey, 24 July 2024
 
 ```bash
@@ -187,6 +192,7 @@ December 2022, then Himawari-9.
 | `--animate` | Package all the textures given (two or more times) as one animation; see [Animation](#animation-the-last-few-hours) |
 | `--hard-clouds` | Leave out the soft-cloud data (about 0.9 MB) and the Soft clouds option |
 | `--depth-on` | Start with Cloud depth on |
+| `--stylized` | Lightweight stylized page: plain textured Earth, clouds as two smooth see-through spheres (high; low and middle) split by cloud-top height. Leaves out the terrain and soft-cloud data (about 2.6 MB smaller). Layers menu and VR panel get High clouds / Low clouds switches in place of 3D tops, Soft, Depth and Terrain. Works with `--animate` |
 | `--terrain-on`, `--dem FILE` | Start with terrain shown; use another elevation netCDF |
 | `--cdn` | Load three.js from jsDelivr instead of embedding it |
 | `--stars-off`, `-r X` | Star map hidden at start; its radius in Earth radii |

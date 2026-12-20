@@ -69,6 +69,9 @@ The panel's top two rows toggle Clouds, 3D tops, Soft, Depth, Shadows, Terrain, 
 and City pin; the bottom row has Spin, Size −/+, Face *city*, FPS and Benchmark. Depth (see-through layers that make
 clouds look solid from the side) draws up to 2 layers in VR with a lighter shader.
 
+The stylized page (`--stylized`, `docs/izmir_stylized.html`) has a simpler top row: Clouds, High clouds, Low clouds, Shadows. Its
+clouds are two smooth spheres with no relief and no 3D-texture reads, the lightest option for a Quest 2.
+
 Performance in VR:
 - The page asks the headset for 72 Hz (a Quest 2 may otherwise run the browser at 90 Hz). Add `?hz=90` to keep 90.
 - Automatic quality: while the headset misses its frame rate it steps down every 2 s: 2 depth layers → 1 → depth paused →
