@@ -513,7 +513,7 @@ body.explore #c{cursor:crosshair}
       <label title="Rounded tops, billowy edges and richer light, for display; off shows the clouds as measured"><input type="checkbox" id="oSoft" checked> Soft clouds</label>
       <label title="See-through layers between an estimated cloud base and the measured top: cloud sides and thickness at the globe's edge and up close (cloud bases are estimated)"><input type="checkbox" id="oStack"> Cloud depth</label>
       <label hidden title="Cloud with tops above about 6.5 km: cirrus and the tops of storms"><input type="checkbox" id="oHi" checked> High clouds</label>
-      <label hidden title="Cloud with tops below about 6.5 km, and the body of deep storm cloud"><input type="checkbox" id="oLo" checked> Low and middle clouds</label>
+      <label hidden title="Cloud with tops below about 6.5 km"><input type="checkbox" id="oLo" checked> Low and middle clouds</label>
       <label><input type="checkbox" id="oShd" checked> Cloud shadows</label>
       <label><input type="checkbox" id="oTer" disabled> Terrain (relief)</label>
       <label class="rng" for="oExag">Height × <output id="exv"></output><input type="range" id="oExag" min="1" max="60" step="1"></label>
@@ -811,7 +811,7 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
   }
   // stylized page (--stylized): no relief at all. The clouds are two smooth see-through spheres over a plain textured Earth,
   // drawn at 2 km and 10 km (times Height x): low and middle cloud, and high cloud (tops above ~6.5 km: cirrus, storm tops),
-  // split by the measured cloud-top height. Deep, opaque high cloud is on both, so storms read as towers between the levels.
+  // split by the measured cloud-top height. Each piece of cloud is drawn once, on the sphere its top belongs to.
   // Per pixel: three 2D texture reads and no 3D-texture read; per vertex: nothing but the projection.
   if (CFG.stylized) {
     const geo = new THREE.SphereGeometry(1, 96, 48);
@@ -823,8 +823,8 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
           void main(){
             float a=WT(uAlpha,uAlpha2,vUv).r; if(a<.01) discard;
             float km=WT(uHeight,uHeight2,vUv).r*${(CFG.zmax / 1000).toFixed(1)};
-            float hi=smoothstep(5.5,7.5,km), deep=smoothstep(.72,.95,a);
-            a*=uHi>.5?hi*.92:max(1.-hi,deep); if(a<.01) discard;
+            float hi=smoothstep(6.2,6.8,km);                       // every bit of cloud is on one sphere only
+            a*=uHi>.5?hi*.92:1.-hi; if(a<.01) discard;
             float cs=dot(vN,uSun), day=smoothstep(-.12,.10,cs);
             // the only shading: taller cloud a little brighter, and slopes facing the sun brighter than those facing away
             // (one more read of the height map, a step toward the sun), so solid cloud keeps its structure
