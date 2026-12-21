@@ -6,7 +6,9 @@ pillow
 certifi
 h5py
 eccodes
-# animations (animate_globe.sh / --animate): cloud motion between satellite times
+# animations (animate_globe.sh / --animate): cloud motion between satellite times; also used by sat_images.py
 opencv-python-headless
+# satellites' own pictures (sat_images.py): ground tracks for cutting Landsat and Sentinel-2 swaths
+sgp4
 # optional: time zones for cities not in the built-in table
 # timezonefinder
