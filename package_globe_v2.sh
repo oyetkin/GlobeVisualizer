@@ -548,14 +548,17 @@ html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 sy
 #anim:not([hidden])~#fps{top:66px}#fps[hidden]{display:none}
 #anim select{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:4px 6px;font:inherit}#play{min-width:2.6em}
 #btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
-#leave{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:4;background:#7a4b12}#leave[hidden]{display:none}
+#leave{position:fixed;top:66px;left:50%;transform:translateX(-50%);z-index:7;background:#c62828;color:#fff;font:600 17px system-ui,sans-serif;
+  padding:10px 22px;min-height:46px;border:2px solid rgba(255,255,255,.75);border-radius:24px;box-shadow:0 4px 18px rgba(0,0,0,.55);animation:lv 1.6s ease-out 3}
+#leave:hover{background:#e53935}#leave[hidden]{display:none}@keyframes lv{0%{box-shadow:0 0 0 0 rgba(229,57,53,.8)}100%{box-shadow:0 0 0 18px rgba(229,57,53,0)}}
+#satcard #scleave{display:block;width:100%;margin-top:10px;background:#c62828;color:#fff;font-weight:600}#satcard #scleave[hidden]{display:none}
 #anim.t48 #tname{color:#ffd27a;font-weight:600;white-space:nowrap}
 #satcard{position:fixed;left:16px;bottom:118px;width:min(360px,calc(100vw - 24px));box-sizing:border-box;z-index:6;background:rgba(8,16,30,.92);
   border:1px solid var(--sc,#2b4a72);border-left-width:5px;border-radius:12px;padding:10px 14px 12px;font-size:14px;line-height:1.45;color:#d6e2f0}
 #satcard[hidden]{display:none}#satcard h2{margin:0 30px 6px 0;font:700 19px system-ui,sans-serif;color:var(--sc,#fff)}
 #satcard p{margin:0 0 7px}#satcard #scr{color:#ffd27a}#satcard #scl,#satcard #sco{color:#8fa6c0;font-size:12.5px;margin:0}
 #satcard #scp{color:#9fe0ff}#satcard #scp button{min-height:28px;padding:0 10px;margin-left:6px;font-size:13px}
-#picnote{position:fixed;top:120px;left:50%;transform:translateX(-50%);z-index:4;max-width:min(560px,calc(100vw - 24px));background:rgba(8,16,30,.85);
+#picnote{position:fixed;top:124px;left:50%;transform:translateX(-50%);z-index:4;max-width:min(560px,calc(100vw - 24px));background:rgba(8,16,30,.85);
   border:1px solid #2b4a72;border-radius:10px;padding:5px 12px;font-size:13px;line-height:1.4;color:#cfe3f5;text-align:center;pointer-events:none}#picnote[hidden]{display:none}
 #scx{position:absolute;top:6px;right:6px;min-height:32px;width:32px;padding:0;font-size:20px;line-height:1;background:transparent;color:#8fa6c0}#scx:hover{color:#fff}
 button{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:0 14px;min-height:44px;font:inherit;cursor:pointer}
@@ -577,7 +580,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offse
   #cap h1{font-size:19px;margin-bottom:2px}#cap div{font-size:12.5px;line-height:1.35}
   #cap small{display:block;font-size:10.5px;line-height:1.3;margin-top:2px}
   #anim.t48{top:auto;bottom:118px;left:8px;right:8px;gap:8px;padding:6px 10px}#anim.t48 input{flex:1;width:auto;min-width:0}
-  #satcard{right:8px;left:8px;bottom:8px;width:auto;font-size:13.5px}#picnote{top:112px;font-size:12px}
+  #satcard{right:8px;left:8px;bottom:8px;width:auto;font-size:13.5px}#picnote{top:140px;font-size:12px}#leave{font-size:15px;padding:8px 16px;max-width:calc(100vw - 150px)}
 }
 #load{position:fixed;inset:0;display:grid;place-items:center;color:#8aa;pointer-events:none}
 #tip,.tlab{position:fixed;pointer-events:none;background:rgba(6,12,24,.92);border:1px solid #2b4a72;border-radius:8px;padding:6px 10px;font-size:14px;line-height:1.35;color:#d6e2f0;white-space:nowrap;transform:translate(14px,-50%);z-index:5}
@@ -589,7 +592,7 @@ body.explore #c{cursor:crosshair}
 <div id="anim" hidden><button id="play" title="Play / pause (space)">❚❚</button><input id="tl" type="range" min="0" max="1000" value="0" aria-label="Time"><span id="tlab"></span><select id="spd" title="Speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
 <div id="fps" hidden></div>
 <button id="leave" hidden></button>
-<div id="satcard" hidden role="dialog" aria-label="About this satellite"><button id="scx" title="Close (Esc)" aria-label="Close">×</button><h2></h2><p id="sci"></p><p id="scr"></p><p id="scp" hidden></p><p id="scl"></p><p id="sco"></p></div>
+<div id="satcard" hidden role="dialog" aria-label="About this satellite"><button id="scx" title="Close (Esc)" aria-label="Close">×</button><h2></h2><p id="sci"></p><p id="scr"></p><p id="scp" hidden></p><p id="scl"></p><p id="sco"></p><button id="scleave" hidden></button></div>
 <div id="picnote" hidden></div>
 <div id="ui">
   <div id="btns"><button id="vr" disabled title="Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR">VR: use a headset</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
@@ -633,7 +636,7 @@ const P = (lat, lon, r) => new THREE.Vector3(r * Math.cos(lat * D) * Math.cos(lo
 const r = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true }); r.setPixelRatio(Math.min(devicePixelRatio, 2));
 const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, .01, 200);
 const ctl = new OrbitControls(cam, r.domElement);
-ctl.enableDamping = true; ctl.enablePan = false; ctl.minDistance = 1.25; ctl.maxDistance = 14;
+ctl.enableDamping = true; ctl.enablePan = false; ctl.minDistance = 1.25; ctl.maxDistance = 30;              // far enough to look past the geostationary satellites (6.6 Earth radii out)
 ctl.autoRotate = false; ctl.autoRotateSpeed = .5;   // start still, centred on the city
 const R = CFG.starR;
 // holder: where the globe sits in VR (identity on a normal screen); world: the Earth-fixed frame
@@ -1931,17 +1934,18 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
         vec2 a=scr(A),d=nOk?scr(N)-a:vec2(0.);if(length(d)<1e-3&&qOk)d=a-scr(Q);float l=length(d);d=l>1e-6?d/l:vec2(1.,0.);
         vec4 c=projectionMatrix*A;c.xy+=vec2(-d.y,d.x)*aSide*uW/uRes*c.w;gl_Position=c;}`,
     fragmentShader: 'uniform vec3 uC;uniform float uO;void main(){gl_FragColor=vec4(uC,uO);}' });
-  const mkRibbon = (w, op) => {
+  const mkRibbon = (w, op, n = NP) => {
     const g = new THREE.BufferGeometry(), idx = [];
-    for (let i = 0; i < NP - 1; i++) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(NP * 6), 3)); g.setAttribute('aNext', new THREE.BufferAttribute(new Float32Array(NP * 6), 3));
-    g.setAttribute('aPrev', new THREE.BufferAttribute(new Float32Array(NP * 6), 3));
-    g.setAttribute('aSide', new THREE.BufferAttribute(new Float32Array(NP * 2), 1)); g.setIndex(idx);
-    const m = new THREE.Mesh(g, ribMat(w, op)); m.frustumCulled = false; m.visible = false; m.renderOrder = 3; satG.add(m); return m;
+    for (let i = 0; i < n - 1; i++) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 6), 3)); g.setAttribute('aNext', new THREE.BufferAttribute(new Float32Array(n * 6), 3));
+    g.setAttribute('aPrev', new THREE.BufferAttribute(new Float32Array(n * 6), 3));
+    g.setAttribute('aSide', new THREE.BufferAttribute(new Float32Array(n * 2), 1)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, ribMat(w, op)); m.frustumCulled = false; m.visible = false; m.renderOrder = 3; m.userData.n = n; satG.add(m); return m;
   };
   const ribNext = mkRibbon(5, .95), ribPast = mkRibbon(3, .45), resV = new THREE.Vector2();
-  const fillRibbon = (rb, line) => {
-    const a = line.geometry.attributes.position.array, G = rb.geometry.attributes, p = G.position.array, q = G.aNext.array, w = G.aPrev.array, sd = G.aSide.array;
+  const fillRibbon = (rb, line) => fillRibbonPts(rb, line.geometry.attributes.position.array);
+  const fillRibbonPts = (rb, a) => {
+    const NP = rb.userData.n, G = rb.geometry.attributes, p = G.position.array, q = G.aNext.array, w = G.aPrev.array, sd = G.aSide.array;
     for (let i = 0; i < NP; i++) { const j = Math.min(NP - 1, i + 1), h = Math.max(0, i - 1);
       for (let k = 0; k < 2; k++) { const o = (2 * i + k) * 3;
         for (let c = 0; c < 3; c++) { p[o + c] = a[3 * i + c]; q[o + c] = a[3 * j + c]; w[o + c] = a[3 * h + c]; }
@@ -1956,6 +1960,54 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     fragmentShader: 'uniform sampler2D uTex;uniform float uOp;varying vec2 vUv;void main(){vec3 c=texture2D(uTex,vUv).rgb;float a=smoothstep(.03,.08,max(c.r,max(c.g,c.b)));if(a<.01)discard;gl_FragColor=vec4(c,a*uOp);}' });
   const picMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0025, 256, 128), picMat); picMesh.visible = false; picMesh.renderOrder = 2; world.add(picMesh);
   SAT.pic = { s: null, tex: null, on: true, cld: null };
+  // ---- what the selected satellite's imager sees right now: a box on the ground under it (its swath width, square), or for a
+  // geostationary satellite the edge of its full disk. Red where its picture has data under the box, a faint grey outline
+  // where it has none (over the night side, the open ocean, or a gap in the archive). The ISS has no imager: no box.
+  const SWATH = { landsat: 185, sentinel2: 290, terra: 2330, npp: 3040 }, GEOK = { goes: 1, himawari: 1, msg: 1 }, BOXN = 97;
+  const boxRib = mkRibbon(3, .95, BOXN), boxPts = new Float32Array(BOXN * 3), bc = V(), bp = V();
+  boxRib.material.depthTest = true;
+  const RED = new THREE.Color('#ff3b30'), BOXGREY = new THREE.Color('#9aa3ad');
+  const hasBox = s => !!(s && (SWATH[s.c.kind] || GEOK[s.c.kind]));
+  const maskOf = s => {                        // a 720 x 360 map of where its picture has data, made once from the picture
+    if (s.mask !== undefined) return s.mask; s.mask = null;
+    const im = s.c.img && $('si' + s.c.id); if (!im) return null;
+    const go = () => { const c = document.createElement('canvas'); c.width = 720; c.height = 360; const g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(im, 0, 0, 720, 360); const d = g.getImageData(0, 0, 720, 360).data, m = new Uint8Array(720 * 360);
+      for (let i = 0; i < m.length; i++) m[i] = Math.max(d[4 * i], d[4 * i + 1], d[4 * i + 2]) > 20 ? 1 : 0; s.mask = m; };
+    if (im.complete && im.naturalWidth) go(); else im.addEventListener('load', go, { once: true });
+    return null;
+  };
+  const dataAt = (m, v) => { const la = Math.asin(v.y / v.length()) / D, lo = Math.atan2(-v.z, v.x) / D;
+    const x = Math.min(719, Math.max(0, Math.floor((lo + 180) / 360 * 720))), y = Math.min(359, Math.max(0, Math.floor((90 - la) / 180 * 360)));
+    return m[y * 720 + x] === 1; };
+  const updBox = s => {
+    if (!hasBox(s) || !s.model.visible) { boxRib.visible = false; return; }
+    const c = bc.copy(s.p).normalize(), m = maskOf(s); let data = false;
+    if (GEOK[s.c.kind]) {                      // full disk: everything within 81.3 degrees of the point beneath it
+      const th = 81.3 * D, ct = Math.cos(th), st = Math.sin(th);
+      for (let i = 0; i < BOXN; i++) { const f = i / (BOXN - 1) * 2 * Math.PI;
+        bp.copy(c).multiplyScalar(ct).addScaledVector(s.X, st * Math.cos(f)).addScaledVector(s.Z, st * Math.sin(f)).multiplyScalar(1.004); bp.toArray(boxPts, 3 * i); }
+      data = !!s.c.img;
+    } else {
+      const h = Math.tan(SWATH[s.c.kind] / 2 / 6371), per = (BOXN - 1) / 4;
+      const corner = [[1, -1], [1, 1], [-1, 1], [-1, -1], [1, -1]];
+      for (let i = 0; i < BOXN; i++) { const e = Math.min(3, Math.floor(i / per)), f = (i - e * per) / per, [a0, b0] = corner[e], [a1, b1] = corner[e + 1];
+        const a = (a0 + (a1 - a0) * f) * h, b = (b0 + (b1 - b0) * f) * h;
+        bp.copy(c).addScaledVector(s.X, a).addScaledVector(s.Z, b).normalize().multiplyScalar(1.004); bp.toArray(boxPts, 3 * i); }
+      if (m) for (const [a, b] of [[0, 0], [.6, 0], [-.6, 0], [0, .6], [0, -.6], [.6, .6], [-.6, -.6], [.6, -.6], [-.6, .6]]) {
+        if (dataAt(m, bp.copy(c).addScaledVector(s.X, a * h).addScaledVector(s.Z, b * h))) { data = true; break; } }
+    }
+    fillRibbonPts(boxRib, boxPts); boxRib.visible = true;
+    const u = boxRib.material.uniforms; u.uC.value.copy(data ? RED : BOXGREY); u.uO.value = data ? .95 : .35; boxRib.userData.w = data ? 3 : 1.5;
+  };
+  // the selected satellite's ground track over the whole UTC day of its picture: the strips of a whole-day picture lie along it
+  const DAYN = 2881, dayLine = mkLine(DAYN, '#ffffff', .3); dayLine.visible = false;
+  const updDayLine = s => {
+    dayLine.visible = false; if (!s || !s.rec || !s.c.img || GEOK[s.c.kind]) return;
+    const t0 = Date.UTC(when.getUTCFullYear(), when.getUTCMonth(), when.getUTCDate()), a = dayLine.geometry.attributes.position;
+    for (let i = 0; i < DAYN; i++) { if (geoPos(s.rec, t0 + i * 30000, t1)) { t1.normalize().multiplyScalar(1.0035); a.setXYZ(i, t1.x, t1.y, t1.z); } }
+    a.needsUpdate = true; dayLine.material.color.set(s.c.color); dayLine.visible = true;
+  };
   const picNote = $('picnote');
   SAT.showPic = s => {
     const want = s && s.c.img && SAT.pic.on ? s : null;
@@ -1982,6 +2034,9 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
   };
   SAT.select = s => {
     SAT.sel = s || null; ribNext.visible = ribPast.visible = !!(s && s.rec); if (s) SAT.pic.on = true; SAT.showPic(SAT.sel);
+    updDayLine(SAT.sel); if (!SAT.sel) boxRib.visible = false; else maskOf(SAT.sel);
+    if (SAT.sel && !SAT.riding) { picNote.hidden = !!XR.session;
+      picNote.textContent = (SAT.sel.c.img ? `${SAT.sel.c.img.desc}. ` : `${SAT.sel.c.name} selected. `) + 'Double-click it to go there · Esc or a click on empty space clears'; }
     for (const o of SAT.list) o.lab.material.opacity = !s || o === s ? 1 : .55;
     if (s && s.rec) { for (const rb of [ribNext, ribPast]) rb.material.uniforms.uC.value.set(s.c.color); fillRibbon(ribNext, s.next); fillRibbon(ribPast, s.past); }
   };
@@ -2022,12 +2077,13 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
         if (s === SAT.sel) { fillRibbon(ribNext, s.next); fillRibbon(ribPast, s.past); }
       }
     }
-    if (SAT.sel && ribNext.visible) {          // ribbon widths are in pixels of the view (each eye's, in VR)
+    if (SAT.sel) updBox(SAT.sel);
+    if (SAT.sel && (ribNext.visible || boxRib.visible)) {          // ribbon widths are in pixels of the view (each eye's, in VR)
       const vp = xr && r.xr.getCamera().cameras && r.xr.getCamera().cameras[0] && r.xr.getCamera().cameras[0].viewport;
       if (vp) resV.set(vp.z, vp.w); else r.getDrawingBufferSize(resV);
       const k = xr ? 1 : r.getPixelRatio();
       const near = xr ? r.xr.getCamera().near || .1 : cam.near;
-      for (const [rb, w] of [[ribNext, 5], [ribPast, 3]]) { const u = rb.material.uniforms; u.uRes.value.copy(resV); u.uW.value = w * k; u.uNear.value = near; }
+      for (const [rb, w] of [[ribNext, 5], [ribPast, 3], [boxRib, boxRib.userData.w || 3]]) { const u = rb.material.uniforms; u.uRes.value.copy(resV); u.uW.value = w * k; u.uNear.value = near; }
     }
     if (SAT.card.s && performance.now() - SAT.card.t > 500) { SAT.card.t = performance.now(); cardLive(); }
   };
@@ -2072,7 +2128,10 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
       g.fillStyle = '#e6eef8'; g.font = '30px system-ui,sans-serif'; let y = 104 + 40 * wr(s.c.info, 104, 40, 6);
       if (s.c.role) { g.fillStyle = '#ffd27a'; g.font = '600 28px system-ui,sans-serif'; y += 14 + 36 * wr('In this globe: ' + s.c.role, y + 14, 36, 2); }
       if (s.c.img) { g.fillStyle = '#9fe0ff'; g.font = '26px system-ui,sans-serif'; y += 12 + 34 * wr('On the globe: ' + s.c.img.desc, y + 12, 34, 2); }
-      g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif'; y += 18 + 32 * wr(liveTxt(s) + '  ·  ' + orbitTxt(s), Math.min(y + 18, 520), 32, 2);
+      g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif'; y += 18 + 32 * wr(liveTxt(s) + '  ·  ' + orbitTxt(s), Math.min(y + 18, 470), 32, 2);
+      if (SAT.riding === s) { y = Math.min(y + 8, 500); if (draw) { g.fillStyle = '#c62828'; g.beginPath(); g.roundRect(34, y, 420, 70, 35); g.fill();
+        g.fillStyle = '#fff'; g.font = '700 32px system-ui,sans-serif'; g.textBaseline = 'middle'; g.fillText('✕  Leave ' + s.c.name, 60, y + 36, 380); g.textBaseline = 'top'; }
+        SAT.card.leave = [34, y, 454, y + 70]; y += 70; } else SAT.card.leave = null;
       return Math.min(597, y + 26);
     };
     g.clearRect(0, 0, 1024, 600); const h = body(false);
@@ -2085,6 +2144,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     card.querySelector('h2').textContent = s.c.name; card.style.setProperty('--sc', s.c.color);
     $('sci').textContent = s.c.info; $('scr').textContent = s.c.role ? 'In this globe: ' + s.c.role : ''; $('scr').hidden = !s.c.role; fillPicLine(s);
     $('sco').textContent = orbitTxt(s); cardLive();
+    const lb = $('scleave'); lb.hidden = SAT.riding !== s; lb.textContent = `✕  Leave ${s.c.name}  (Esc)`;
     if (XR.session) {                         // beside you, a little left of straight ahead, facing you
       const c = r.xr.getCamera(), hp = c.getWorldPosition(V()), f = c.getWorldDirection(V()); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
       cardMesh.position.copy(hp).addScaledVector(f, .75).addScaledVector(V().crossVectors(f, V(0, 1, 0)), -.42); cardMesh.position.y -= .06; cardMesh.lookAt(hp);
@@ -2094,8 +2154,13 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
   };
   SAT.hideCard = () => { SAT.card.s = null; card.hidden = true; cardMesh.visible = false; if (panel.visible) drawPanel(); };
   SAT.cardOn = () => !!SAT.card.s;
-  SAT.cardHit = (o, d) => { if (!cardMesh.visible) return false; rc.set(o, d); if (!rc.intersectObject(cardMesh, false).length) return false; SAT.hideCard(); return true; };
+  SAT.cardHit = (o, d) => {                    // pinch on its Leave button: leave; anywhere else on the card: close the card
+    if (!cardMesh.visible) return false; rc.set(o, d); const h = rc.intersectObject(cardMesh, false)[0]; if (!h) return false;
+    const x = h.uv.x * 1024, y = (1 - h.uv.y) * 600, L = SAT.card.leave;
+    if (L && x >= L[0] && x <= L[2] && y >= L[1] && y <= L[3]) SAT.leave(); else SAT.hideCard();
+    return true; };
   $('scx').addEventListener('click', () => SAT.hideCard());
+  $('scleave').addEventListener('click', () => SAT.leave());
   SAT.ride = s => {
     if (!s) return; if (SAT.riding === s) { SAT.showCard(s); return; } if (SAT.riding) SAT.leave();
     if (ANIM && AN.playing) AN.toggle();        // the animation timeline runs at hours per second, far too fast to ride along
@@ -2104,20 +2169,21 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     if (xr) {                                   // the satellite goes 2.2 m in front of you, a little below eye level, flying the way you face
       const c = r.xr.getCamera(), hp = c.getWorldPosition(V()), f = c.getWorldDirection(V()); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
       SAT.anchor.copy(hp).addScaledVector(f, 2.2); SAT.anchor.y -= .45; SAT.yaw.setFromUnitVectors(V(0, 0, -1), f);
+      SAT.yaw.multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), 50 * D));   // pitched so the Earth is ahead of you and below
       SAT.save = { xr: true, near: cam.near, far: cam.far }; cam.near = .12; cam.far = Math.max(cam.far, R * XR_S * 1.3, (s.p.length() + 2) * XR_S);
       panel.position.copy(hp).addScaledVector(f, .5).addScaledVector(V().crossVectors(f, V(0, 1, 0)), .42); panel.position.y -= .42; panel.lookAt(hp);
     } else {
       SAT.save = { pos: cam.position.clone(), min: ctl.minDistance, max: ctl.maxDistance, near: cam.near, pol: ctl.maxPolarAngle };
-      // geostationary: the Earth is 36,000 km below and only 17 degrees across, so look down past the satellite at it, and keep
-      // the camera above the satellite while you turn around it (the Earth stays in view); scroll out to see all of it
+      // start just above and behind the satellite looking down past it at the Earth; drag to turn all the way round it
       const high = s.p.length() > 2;
-      ctl.minDistance = RIDE * 1.5; ctl.maxDistance = high ? 4 : 1.2; cam.near = RIDE * .2; cam.updateProjectionMatrix();
-      if (high) { ctl.maxPolarAngle = .2; cam.position.set(RIDE * .45, RIDE * 5.4, RIDE * .8); } else cam.position.set(RIDE * 1.2, RIDE * 1.5, RIDE * 4.2);
+      ctl.minDistance = RIDE * 1.5; ctl.maxDistance = high ? 12 : 8; ctl.maxPolarAngle = Math.PI; cam.near = RIDE * .2; cam.updateProjectionMatrix();
+      cam.position.set(RIDE * .3, RIDE * 4.6, RIDE * 1.6);
       ctl.update();
     }
     // seen from orbit, cloud tops and mountains drawn 20x too tall would reach the satellite: show heights true to scale while riding
     const ex = $('oExag'); SAT.save.exag = ex.value; if (+ex.value !== +ex.min) { ex.value = ex.min; ex.dispatchEvent(new Event('input')); }
-    $('leave').textContent = `← Leave ${s.c.name}`; $('leave').hidden = xr; SAT.frame(); SAT.showCard(s);
+    $('leave').textContent = `✕  Leave ${s.c.name}  (Esc)`; $('leave').hidden = xr; SAT.frame(); SAT.showCard(s);
+    if (s.c.img && SAT.pic.s === s) picNote.textContent = `${s.c.img.desc}. ${s.c.img.source}.`;
   };
   SAT.leave = () => {
     const sv = SAT.save; if (!SAT.riding) return; SAT.riding = null; $('leave').hidden = true; SAT.hideCard();

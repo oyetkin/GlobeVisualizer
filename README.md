@@ -101,14 +101,22 @@ south of the equator each day; GOES and Himawari stay almost on one point.
 **Select a satellite:** click it (tap on a touch screen; in VR point at it and pinch or pull the trigger once). Its path is
 drawn thick. Click empty space or press Esc to clear.
 
+**Its coverage box:** a selected satellite also gets a box on the ground beneath it, as wide as what its imager sees at that
+instant (Landsat 185 km, Sentinel-2 290 km, Terra MODIS 2,330 km, Suomi NPP VIIRS 3,040 km; for GOES, Himawari and Meteosat
+the edge of the full disk). It moves with the satellite. It is **red** where the satellite's picture has data under it and a
+**faint grey outline** where it has none (night, open ocean, or a gap in the archive). A faint line in the satellite's colour
+shows its ground track over the whole UTC day, which is where the strips of a whole-day picture lie; the bright path is only
+the orbit before and after the moment shown.
+
 **Its picture:** a selected satellite's own picture of that moment or day is drawn on the globe (and named in a note at the top),
 where one is public. The globe's cloud layer steps aside while it is shown, since the picture has the clouds as that satellite
-saw them; selecting nothing brings it back. `sat_images.py` makes the pictures and `package_globe_v2.sh` embeds them:
+saw them; selecting nothing brings it back. `sat_images.py` makes the pictures and `package_globe_v2.sh` embeds them (Landsat and Sentinel-2: if the catalogues
+can't be reached it falls back to NASA's HLS product via GIBS, which covers land only and misses scenes):
 
 | Satellite | Its picture on the globe | Source |
 |---|---|---|
-| Landsat 8, Landsat 9 | That UTC day's OLI scenes, cut to the satellite's own 185 km swath along its SGP4 ground track (so 8 and 9 are told apart) | NASA HLS L30 via NASA GIBS |
-| Sentinel-2A, 2B, 2C | That day's MSI scenes, cut to each satellite's 290 km swath | NASA HLS S30 via NASA GIBS |
+| Landsat 8, Landsat 9 | Every scene that satellite took that UTC day, whatever the cloud cover, each placed by its own map projection | Landsat Collection 2 Level-2 previews, Microsoft Planetary Computer (no account) |
+| Sentinel-2A, 2B, 2C | Every tile that satellite took that day, whatever the cloud cover | Sentinel-2 L2A previews, Element 84 Earth Search and the public `sentinel-cogs` bucket on AWS |
 | Terra | MODIS true colour, all its daytime passes that day | NASA GIBS |
 | Suomi NPP | VIIRS true colour, all its daytime passes that day | NASA GIBS |
 | GOES-East, GOES-West | The full disk at that very moment: true colour where the sun is up (red, blue and a synthetic green), 10.3 µm infrared at night | The ABI MCMIPF file the build downloaded (NOAA, AWS) |
@@ -119,15 +127,20 @@ saw them; selecting nothing brings it back. `sat_images.py` makes the pictures a
 The pictures are WebP, about 8 MB together at the default sizes (whole-day and full-disk pictures 4096 px wide, Landsat and
 Sentinel-2 strips 8192 px). `--no-sat-images` leaves them out.
 
-**Go to a satellite:** double-click it (double-tap; in VR pinch twice). The globe is turned and moved so you sit just behind the
-satellite, level, flying forward; drag to look around it. A **card** says what it is: launch date, instruments and resolution,
-what it gives this globe, its height and position now, and where its orbit came from. Close the card with its × or Esc; in VR,
+**Go to a satellite:** double-click it (double-tap; in VR pinch twice). You start just above and behind it, looking down past it
+at the Earth; drag to turn all the way round it and look anywhere, scroll to move in and out. In VR the view is pitched so the
+Earth is ahead of you and below.
+
+**Leave a satellite:** the red **✕ Leave … (Esc)** button at the top of the screen, the same button on its card, or the Esc
+key; in VR, the Leave button on the panel or on the satellite's card, or two pinches in empty space. (A single click only
+*selects* a satellite; Esc or a click on empty space clears that.)
+
+When you go to a satellite, a **card** says what it is: launch date, instruments and resolution,
+what it gives this globe, its height and position now, and where its orbit came from. Close the card with its ×; in VR,
 pinch the card (or point at it and pull the trigger). Click the satellite again (VR: pinch it once, or the panel's **Info card**
 button) to bring the card back. While you are there, heights are shown true to scale (Height × 1) and an animation is paused;
-the 48-hour playback (below) keeps going, so you can fly along. Riding a geostationary satellite, the view looks down past it
-at the Earth 36,000 km below and stays tilted that way as you turn around the satellite, so the Earth never leaves the view;
-scroll out to see the whole disk. **Leave** with the button, Esc, the VR panel's Leave button, or
-two pinches in empty space.
+the 48-hour playback (below) keeps going, so you can fly along. At a geostationary satellite the Earth is 36,000 km below and
+17° across: scroll out to see the whole disk.
 
 Positions come from orbital elements (TLEs) run through the standard SGP4 model
 ([satellite.js](https://github.com/shashwatak/satellite-js), MIT, in `vendor/`). `satellites.py` looks the elements up when the
@@ -394,3 +407,20 @@ workspace, which can reach SatChecker, NOAA's AWS buckets and NASA GIBS but not 
   Riding a geostationary satellite now looks down past it at the Earth, with `ctl.maxPolarAngle` 0.2 so the Earth stays in view
   while you turn, and `maxDistance` 4; `SAT.ride` computes the satellite's position first (it used to rely on the last frame).
   The 48-hour playback starts playing at 48× (`?play=0`: paused); VR switches it to 1× and back.
+
+### Third round (21 Dec 2026, night)
+
+- **Landsat / Sentinel-2 pictures** now come from the scene catalogues, not HLS: Planetary Computer's `landsat-c2-l2` items
+  (their `rendered_preview`, as JPEG at 384 px) and Element 84's `sentinel-2-l2a` items (`thumbnail` = `preview.jpg` in
+  `sentinel-cogs`), selected by `platform`, every scene of the UTC day whatever the cloud cover, each warped from its UTM
+  extent (`proj:transform`/`proj:shape`) with pyproj (`scene_mosaic` in `sat_images.py`). Searches go three hours at a time:
+  a whole day in one paged search silently stopped early (Sentinel-2C lost its whole eastern half). USGS's own LandsatLook
+  previews now need an EROS login, so they are not used. HLS via GIBS stays as the fallback.
+- **Coverage box** (`boxRib`, `updBox`): screen-space ribbon on the ground under the selected satellite, square of its swath
+  width or the 81.3° full-disk edge; red where the picture's data mask (`maskOf`: a 720 × 360 map made from the embedded
+  picture with a canvas) has data at the box's centre or eight inner points, else a faint grey outline. `dayLine`: the
+  satellite's ground track over the picture's UTC day.
+- **Leaving:** `#leave` is a large red pulsing button at the top centre, the card (page and VR) has a Leave button
+  (`SAT.card.leave` is its rectangle on the VR card canvas; `SAT.cardHit` tests the pinch's uv against it).
+- **Riding:** every ride starts above and behind the satellite looking down at the Earth, with no tilt limit (OrbitControls'
+  full range), so you can turn all the way round; in VR the view is pitched 50° so the Earth is ahead and below.
