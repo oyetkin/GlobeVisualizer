@@ -636,7 +636,7 @@ import * as THREE from 'three'; import { OrbitControls } from 'orbit';
 const $ = id => document.getElementById(id);
 const CFG = JSON.parse($('cfg').textContent), SKY = JSON.parse($('sky').textContent);
 const D = Math.PI / 180;
-const SAT = { list: [], far: 0, on: false, riding: null, sel: null, last: null, save: null, card: { s: null }, frame() {}, pick: () => false, leave() {}, hit: () => null,
+const SAT = { list: [], far: 0, hovXR: [], hovD: null, on: false, riding: null, sel: null, last: null, save: null, card: { s: null }, frame() {}, pick: () => false, leave() {}, hit: () => null,
   select() {}, showCard() {}, hideCard() {}, cardOn: () => false, cardHit: () => false };   // filled in below when the page has satellites
 // Earth-fixed position for lat/lon (deg) at radius r; matches three.js SphereGeometry UVs
 const P = (lat, lon, r) => new THREE.Vector3(r * Math.cos(lat * D) * Math.cos(lon * D), r * Math.sin(lat * D), -r * Math.cos(lat * D) * Math.sin(lon * D));
@@ -1339,7 +1339,7 @@ if (ANIM || TL48) {
 //   panel below the globe: layers, spin, size, face city, exit   ·   Quest thumbstick: up/down size, left/right spin
 r.xr.enabled = true; r.xr.setReferenceSpaceType('local');
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const XR = { session: null, placed: false, scale: .35, spin: false, drags: new Map(), pinch: null, picks: [], rays: new Map(), hands: new Map(), hover: null, askHands: true, handRays: true };
+const XR = { session: null, placed: false, scale: .35, spin: false, drags: new Map(), pinch: null, picks: [], rays: new Map(), hands: new Map(), hover: null, satHov: new Map(), askHands: true, handRays: true };
 const vrBtn = $('vr');
 // The button is always shown: enabled as 'Enter VR' where immersive VR is available, otherwise greyed out with
 // the reason (hover for details). Desktop browsers without a headset get 'VR: use a headset'.
@@ -1387,8 +1387,8 @@ const BTN = [
   ['Lat/lon grid', () => $('oGrid').checked, () => flip('oGrid', 'change'), null, 3, 1, cell5],
   ['City pin', () => $('oPin').checked, () => flip('oPin', 'change'), null, 4, 1, cell5],
   ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }, null, 0, 3, cell6],
-  ['Size −', null, () => setScale(XR.scale / 1.25), null, 1, 3, cell6],
-  ['Size +', null, () => setScale(XR.scale * 1.25), null, 2, 3, cell6],
+  ['Size −', null, () => SAT.riding ? SAT.setS(SAT.S / 1.25) : setScale(XR.scale / 1.25), null, 1, 3, cell6],     // riding: move away from / toward the satellite
+  ['Size +', null, () => SAT.riding ? SAT.setS(SAT.S * 1.25) : setScale(XR.scale * 1.25), null, 2, 3, cell6],
   ['Face ' + CFG.label, () => !!SAT.riding, () => { if (SAT.riding) SAT.leave(); else XR.placed = false; }, null, 3, 3, cell6],
   ['FPS', () => $('oFps').checked, () => flip('oFps', 'change'), null, 4, 3, cell6],
   ['Benchmark', () => BENCH.run, () => runBench(), null, 5, 3, cell6],
@@ -1432,7 +1432,7 @@ function drawPanel() {
   g.fillStyle = '#fff'; g.font = '600 38px system-ui,sans-serif'; g.textBaseline = 'middle';
   g.fillText(document.querySelector('#cap h1').textContent, 28, 58, PW - 290 - (SAT.riding ? 290 : 0));
   g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif';
-  g.fillText(SAT.riding ? `Riding ${SAT.riding.c.name}  ·  to go back: Leave satellite, or pinch it twice, or pinch twice in empty space` : SAT.on ? 'Pinch or trigger and move: turn  ·  both hands: resize  ·  pinch a satellite: select, twice: go there'
+  g.fillText(SAT.riding ? `Riding ${SAT.riding.c.name}  ·  pinch and move: go round it  ·  both hands or Size: move away  ·  Leave satellite: go back` : SAT.on ? 'Pinch or trigger and move: turn  ·  both hands: resize  ·  pinch a satellite: select, twice: go there'
     : 'Pinch or trigger and move: turn  ·  both hands: resize  ·  quick pinch on a star: its name', 28, 120, PW - 56);
   g.textAlign = 'center';
   for (const b of BTN) {
@@ -1715,12 +1715,15 @@ function onSelStart(e) {
     else if (ph.b && !(ph.b.dis && ph.b.dis())) { ph.b.act(); drawPanel(); showHover(ph.b); }
     XR.drags.set(src, { ui: true }); return;
   }
-  const d0 = o.distanceTo(holder.position);
-  XR.drags.set(src, { ui: false, t: performance.now(), o, d, d0, prev: handle(src, e.frame, ref, d0, V()), cur: null, moved: 0 });
+  const d0 = o.distanceTo(SAT.riding ? SAT.anchor : holder.position);
+  // the satellite this press is on: under the ray now, or under it a moment ago (closing a pinch pulls a hand ray off its target)
+  const seen = XR.satHov.get(src), sat = SAT.hit(o, d) || (seen && performance.now() - seen.t < 400 ? seen.s : null);
+  if (sat) SAT.flash(sat);
+  XR.drags.set(src, { ui: false, t: performance.now(), o, d, d0, sat, prev: handle(src, e.frame, ref, d0, V()), cur: null, moved: 0 });
 }
 function onSelEnd(e) {
   const g = XR.drags.get(e.inputSource); XR.drags.delete(e.inputSource);
-  if (g && !g.ui && !g.pinched && g.moved < .025 && performance.now() - g.t < 600 && !SAT.pick(g.o, g.d)) pickStarXR(g.o, g.d);
+  if (g && !g.ui && !g.pinched && g.moved < (g.sat ? .05 : .025) && performance.now() - g.t < (g.sat ? 800 : 600) && !SAT.pick(g.o, g.d, g.sat)) pickStarXR(g.o, g.d);
 }
 function makeRay() {                 // pointer ray plus a cursor dot where it meets the panel or the globe
   const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(), V(0, 0, -1)]),
@@ -1735,7 +1738,7 @@ function dropRay(src) {
   sc.remove(l, l.userData.dot); l.geometry.dispose(); l.userData.dot.geometry.dispose(); XR.rays.delete(src);
 }
 function globeHit(o, d) {             // distance along the ray to the Earth's surface, or 0
-  const R = XR.scale, oc = o.clone().sub(holder.position), b = oc.dot(d), c = oc.lengthSq() - R * R, h = b * b - c;
+  const R = holder.scale.x, oc = o.clone().sub(holder.position), b = oc.dot(d), c = oc.lengthSq() - R * R, h = b * b - c;
   if (h < 0) return 0; const t = -b - Math.sqrt(h); return t > 0 ? t : 0;
 }
 
@@ -1812,14 +1815,16 @@ function xrFrame(frame, dt) {
   if (!XR.placed && !SAT.riding) { place(vp.transform); XR.placed = true; holder.visible = true; }
   const ep = vp.transform.position; eye.set(ep.x, ep.y, ep.z);
   // controller and hand rays (Quest): show where they point, highlight panel buttons, thumbsticks, draw hands
-  let hov = null;
+  let hov = null; SAT.hovXR.length = 0;
   for (const src of XR.session.inputSources) {
     if (src.targetRayMode !== 'tracked-pointer') continue;
     const rp = frame.getPose(src.targetRaySpace, ref), l = XR.rays.get(src) || (XR.rays.set(src, makeRay()), XR.rays.get(src));
     if (src.hand) updateHand(src, frame, ref);
     l.visible = !!rp && (XR.handRays || !src.hand); l.userData.dot.visible = false; if (!l.visible) continue;
     rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph && ph.b) hov = ph.b;
-    const hit = ph ? ph.dist : globeHit(o1, d1);
+    const sh = ph ? null : SAT.hit(o1, d1), shT = sh ? SAT.hitT : 0;      // on a satellite: it gets a halo, and the ray ends there
+    if (sh) { SAT.hovXR.push(sh); XR.satHov.set(src, { s: sh, t: performance.now() }); }
+    const hit = ph ? ph.dist : sh ? shT : globeHit(o1, d1);
     const q = rp.transform.orientation; l.position.copy(o1); l.quaternion.set(q.x, q.y, q.z, q.w); l.scale.set(1, 1, hit || 1.5);
     if (hit) {
       const dot = l.userData.dot; dot.visible = true; dot.position.copy(o1).addScaledVector(d1, hit - .002);
@@ -1829,30 +1834,32 @@ function xrFrame(frame, dt) {
     const gp = src.gamepad;
     if (gp && gp.axes.length >= 4) {
       const ax = gp.axes[2], ay = gp.axes[3];
-      if (Math.abs(ay) > .25 && !SAT.riding) setScale(XR.scale * Math.exp(-ay * dt * 1.2));
-      if (Math.abs(ax) > .25) world.rotation.y += ax * dt * 1.5;
+      if (Math.abs(ay) > .25) { if (SAT.riding) SAT.setS(SAT.S * Math.exp(-ay * dt * 1.2)); else setScale(XR.scale * Math.exp(-ay * dt * 1.2)); }
+      if (Math.abs(ax) > .25) { if (SAT.riding) SAT.yaw.premultiply(qd.setFromAxisAngle(axis.set(0, 1, 0), -ax * dt * 1.2)); else world.rotation.y += ax * dt * 1.5; }
     }
   }
   if (hov !== XR.hover) { XR.hover = hov; showHover(hov); }
-  // grabs: one hand turns the globe as if holding its surface; two hands resize it
+  // grabs: one hand turns the globe as if holding its surface; two hands resize it. Riding a satellite: one hand turns
+  // everything around the satellite (you go round it), two hands shrink or grow the scene about it (you move away or closer)
   if (TIMED && AN.playing && performance.now() - (XR.drawn || 0) > 200) { XR.drawn = performance.now(); drawTime(); }   // time display
   for (const [src, g] of XR.drags) if (g.slider) {     // dragging the Height × or time slider
     const rp = frame.getPose(src.targetRaySpace, ref);
     if (rp) { rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph) sliderTo(ph.x, g.slider); }
   }
-  const act = [];
-  if (!SAT.riding) for (const [src, g] of XR.drags) if (!g.ui) { g.cur = handle(src, frame, ref, g.d0, g.cur || V()); if (g.cur) act.push(g); }
+  const act = [], ride = SAT.riding;
+  for (const [src, g] of XR.drags) if (!g.ui) { g.cur = handle(src, frame, ref, g.d0, g.cur || V()); if (g.cur) act.push(g); }
   if (act.length >= 2) {
     const dist = Math.max(act[0].cur.distanceTo(act[1].cur), .01);
-    if (!XR.pinch) XR.pinch = { d: dist, s: XR.scale }; else setScale(XR.pinch.s * dist / XR.pinch.d);
+    if (!XR.pinch || XR.pinch.ride !== ride) XR.pinch = { d: dist, s: ride ? SAT.S : XR.scale, ride };
+    else if (ride) SAT.setS(XR.pinch.s * dist / XR.pinch.d); else setScale(XR.pinch.s * dist / XR.pinch.d);
     act[0].pinched = act[1].pinched = true;
   } else XR.pinch = null;
   for (const g of act) {
     if (g.prev) {
       dl.copy(g.cur).sub(g.prev); g.moved += dl.length();
       if (act.length === 1 && !g.pinched) {
-        axis.copy(eye).sub(holder.position).normalize().cross(dl); const len = axis.length();
-        if (len > 1e-7) { qd.setFromAxisAngle(axis.divideScalar(len), Math.min(.5, len * 1.6 / XR.scale)); holder.quaternion.premultiply(qd); }
+        axis.copy(eye).sub(ride ? SAT.anchor : holder.position).normalize().cross(dl); const len = axis.length();
+        if (len > 1e-7) { qd.setFromAxisAngle(axis.divideScalar(len), Math.min(.5, len * (ride ? 2.2 : 1.6 / XR.scale))); (ride ? SAT.yaw : holder.quaternion).premultiply(qd); }
       }
     }
     g.prev = (g.prev || V()).copy(g.cur);
@@ -1874,6 +1881,8 @@ function xrFrame(frame, dt) {
 // without elements is drawn at its station on the equator, without a path.
 // Click / tap / pinch a satellite: select it (its path is drawn thick). Double-click / double-tap / pinch twice: go there:
 // the globe is turned and moved so that you sit just behind it, level, flying forward, and a card says what it is.
+// A satellite the mouse or a VR pointer ray is on gets a faint halo: it can be picked there. In VR, riding one, a pinch
+// and move takes you round it and two hands (or Size, or the thumbstick) move you away from it or back.
 // The card closes with its × (in VR: pinch the card). "Leave" (button, Esc, the VR panel's Leave satellite button, a
 // double-click or two pinches on the satellite you ride, or two pinches in empty space) goes back.
 // Under each low-orbit imaging satellite a box on the ground shows what its imager sees now (see "the box" below).
@@ -2002,7 +2011,8 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     b.onclick = () => { SAT.pic.on = SAT.pic.s !== s; SAT.showPic(SAT.pic.on ? s : null); }; p.append(b);
   };
   // ---- the box: what a low-orbit imager sees right now, roughly: a square on the ground under it, as wide as its swath
-  // and turned along its track. Red (filled) where its picture of that day has data there; a grey outline where it has
+  // and turned along its track. Only its outline is drawn, so the picture inside stays clear: red (a little thicker)
+  // where its picture of that day has data there; grey where it has
   // none: open ocean (Landsat and Sentinel-2 record land and coasts), the night side, gaps in the archive, a page built
   // without the pictures, and any moment outside the UTC day the picture is of. Not drawn for the geostationary
   // satellites (they see a whole face of the Earth) or the ISS (no imager here).
@@ -2018,8 +2028,8 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
         vec4 mv=modelViewMatrix*vec4(p,1.),c=projectionMatrix*mv,n=projectionMatrix*vec4(mv.xyz*max(.25,1.-uPull/length(mv.xyz)),1.);
         gl_Position=vec4(c.xy,n.z/n.w*c.w,c.w);}`,
     fragmentShader: `uniform vec3 uRed,uGrey;uniform float uOn;varying vec2 vUv;varying float vVis;
-      void main(){if(vVis<0.)discard;vec2 a=abs(vUv),w=max(vec2(.07),1.6*fwidth(vUv));
-        float e=max(smoothstep(1.-w.x,1.-w.x*.55,a.x),smoothstep(1.-w.y,1.-w.y*.55,a.y)),al=mix(uOn*.3,mix(.8,.97,uOn),e);
+      void main(){if(vVis<0.)discard;vec2 a=abs(vUv),w=clamp(fwidth(vUv)*mix(2.2,3.6,uOn),vec2(.012),vec2(.5));   // lines about 2 and 3.5 pixels wide
+        float e=max(smoothstep(1.-w.x,1.-w.x*.6,a.x),smoothstep(1.-w.y,1.-w.y*.6,a.y)),al=e*mix(.85,1.,uOn);
         if(al<.01)discard;gl_FragColor=vec4(mix(uGrey,uRed,uOn),al);}` });
   for (const s of SAT.list) {
     if (!SWATH[s.c.kind] || !s.rec) continue;
@@ -2040,7 +2050,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     s.seen = sum / (25 * 255) >= .2; u.uOn.value = s.seen ? 1 : 0;
   };
   const boxTxt = s => !s.box ? '' : `Box under it: what its imager sees now, about ${SWATH[s.c.kind].toLocaleString('en-US')} km across. ` +
-    (s.seen ? 'Red: its picture of that day has data here.' : s.mask ? 'Grey outline: no data in its picture here (open sea, night, a gap, or another day).' : 'Grey outline: this page has no picture from it.');
+    (s.seen ? 'Red outline: its picture of that day has data here.' : s.mask ? 'Grey outline: no data in its picture here (open sea, night, a gap, or another day).' : 'Grey outline: this page has no picture from it.');
   SAT.select = s => {
     SAT.sel = s || null; ribNext.visible = ribPast.visible = !!(s && s.rec); if (s) SAT.pic.on = true; SAT.showPic(SAT.sel);
     for (const o of SAT.list) o.lab.material.opacity = !s || o === s ? 1 : .55;
@@ -2058,7 +2068,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
       satPos(s0, ms, s0.p); basis(s0, ms);
       qB.setFromRotationMatrix(m4.makeBasis(s0.X, s0.Y, s0.Z)).invert();
       holder.quaternion.copy(SAT.yaw).multiply(qT).multiply(qB).multiply(qW.copy(world.quaternion).invert());
-      const S = xr ? XR_S : 1; holder.scale.setScalar(S);
+      const S = xr ? SAT.S : 1; holder.scale.setScalar(S);
       holder.position.copy(s0.p).multiplyScalar(S).applyQuaternion(world.quaternion).applyQuaternion(holder.quaternion).negate().add(SAT.anchor);
     }
     holder.updateMatrixWorld(true);
@@ -2068,7 +2078,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     for (const s of SAT.list) {
       const ok = !!satPos(s, ms, s.p); s.model.visible = s.lab.visible = s.nadir.visible = ok; s.past.visible = s.next.visible = ok && !!s.rec; if (s.box) s.box.visible = ok; if (!ok) continue;
       basis(s, ms); const dist = eL.distanceTo(s.p); if (s.box) updBox(s, ms, holder.scale.x);
-      s.size = s === s0 ? (xr ? RIDE_XR : Math.max(RIDE, Math.min(.13, dist * .04))) : Math.min(.13, Math.max(.012, dist * .04));
+      s.size = s === s0 ? Math.max(xr ? RIDE_XR : RIDE, Math.min(.13, dist * .04)) : Math.min(.13, Math.max(.012, dist * .04));   // the one you ride: true to the ride's scale up close, growing as you move away
       s.model.position.copy(s.p); s.model.quaternion.setFromRotationMatrix(m4.makeBasis(s.X, s.Y, s.Z)); s.model.scale.setScalar(s.size);
       const lh = s === s0 ? s.size * .13 : Math.max(.016, dist * .02);
       s.lab.position.copy(s.p).addScaledVector(s.Y, s.size * .6); s.lab.scale.set(lh * s.lab.userData.asp, lh, 1);
@@ -2093,6 +2103,13 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
       for (const [rb, w] of [[ribNext, 5], [ribPast, 3]]) { const u = rb.material.uniforms; u.uRes.value.copy(resV); u.uW.value = w * k; u.uNear.value = near; }
     }
     if (SAT.card.s && performance.now() - SAT.card.t > 500) { SAT.card.t = performance.now(); cardLive(); }
+    // halos: a faint sphere around a satellite a ray or the mouse is on, to show it can be picked
+    if (!xr) SAT.hovXR.length = 0;
+    const lit = new Set(SAT.hovXR); if (!xr && SAT.hovD) lit.add(SAT.hovD); if (SAT.flashS && performance.now() - SAT.flashT < 700) lit.add(SAT.flashS);
+    let hi = 0;
+    for (const s of lit) { if (hi >= halos.length || !s.model.visible) continue; const h = halos[hi++];
+      h.visible = true; h.position.copy(s.p); h.scale.setScalar(grabR(s, eL.distanceTo(s.p))); h.material.uniforms.uC.value.set(s.c.color).lerp(HALO_W, .35); h.material.uniforms.uK.value = s === s0 ? .45 : 1; }
+    for (; hi < halos.length; hi++) halos[hi].visible = false;
   };
   function basis(s, ms) {                      // X the way it flies, Y away from the Earth, Z to its right
     s.Y.copy(s.p).normalize();
@@ -2100,6 +2117,16 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     else if (!geoPos(s.rec, ms + 2000, t1)) t1.copy(s.p).add(s.X);
     s.X.copy(t1).sub(s.p); s.X.addScaledVector(s.Y, -s.X.dot(s.Y)).normalize(); s.Z.crossVectors(s.X, s.Y);
   }
+  // how near a ray must pass to count as on a satellite (Earth radii; dist = how far away it is): a little more than the
+  // model, and never less than about 3 degrees, so a hand ray can hold it. The halo shows exactly this reach.
+  const grabR = (s, dist) => Math.max(s.size * (s === SAT.riding ? 1 : 1.3), dist * .05);   // (the one you ride is big and close: just its own size)
+  const halos = [0, 1, 2].map(() => { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 18), new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+      uniforms: { uC: { value: new THREE.Color() }, uK: { value: 1 } },
+      vertexShader: 'varying vec3 vN,vV;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);vN=normalMatrix*normal;vV=-mv.xyz;gl_Position=projectionMatrix*mv;}',
+      fragmentShader: 'uniform vec3 uC;uniform float uK;varying vec3 vN,vV;void main(){float f=1.-abs(dot(normalize(vN),normalize(vV)));gl_FragColor=vec4(uC,(.09+.5*f*f)*uK);}' }));
+    m.visible = false; m.renderOrder = 4; satG.add(m); return m; });
+  const HALO_W = new THREE.Color('#ffffff');
+  SAT.flash = s => { SAT.flashS = s; SAT.flashT = performance.now(); };       // a press landed on it: show its halo for a moment
   // the satellite a ray (scene coordinates) points at, if any; ones behind the Earth don't count
   SAT.hit = (o, d) => {
     if (!SAT.on) return null;
@@ -2107,8 +2134,8 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     const tEarth = h > 0 && -b - Math.sqrt(h) > 0 ? -b - Math.sqrt(h) : Infinity; let best = null, bs = 1;
     for (const s of SAT.list) { if (!s.model.visible) continue;
       world.localToWorld(t1.copy(s.p)); const t = t1.clone().sub(o).dot(d); if (t <= 0 || t > tEarth) continue;
-      const miss = t1.distanceTo(o.clone().addScaledVector(d, t)) / (Math.max(s.size * .9, t / S * .025) * S);
-      if (miss < bs) { bs = miss; best = s; } }
+      const miss = t1.distanceTo(o.clone().addScaledVector(d, t)) / (grabR(s, t / S) * S);
+      if (miss < bs) { bs = miss; best = s; SAT.hitT = t; } }
     return best;
   };
   // ---- the card: what the satellite is, what it gives this globe, and its orbit. An HTML card on a screen; in VR a panel
@@ -2159,6 +2186,11 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
   SAT.cardOn = () => !!SAT.card.s;
   SAT.cardHit = (o, d) => { if (!cardMesh.visible) return false; rc.set(o, d); if (!rc.intersectObject(cardMesh, false).length) return false; SAT.hideCard(); return true; };
   $('scx').addEventListener('click', () => SAT.hideCard());
+  // riding in VR: how big the scene is around the satellite (metres per Earth radius). 120 = sitting beside it; smaller =
+  // further away, down to the whole Earth floating in front of you. The clip planes follow.
+  SAT.S = XR_S;
+  SAT.setS = v => { SAT.S = Math.min(150, Math.max(.25, v)); const s = SAT.riding; if (!s || !XR.session) return;
+    cam.near = Math.max(.01, Math.min(.12, SAT.S * .001)); cam.far = Math.max(200, R * SAT.S * 1.3, (s.p.length() + 2) * SAT.S); };
   SAT.ride = s => {
     if (!s) return; if (SAT.riding === s) { SAT.leave(); return; } if (SAT.riding) SAT.leave();   // twice on the one you ride: leave it
     if (ANIM && AN.playing) AN.toggle();        // the animation timeline runs at hours per second, far too fast to ride along
@@ -2167,7 +2199,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     if (xr) {                                   // the satellite goes 2.2 m in front of you, a little below eye level, flying the way you face
       const c = r.xr.getCamera(), hp = c.getWorldPosition(V()), f = c.getWorldDirection(V()); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
       SAT.anchor.copy(hp).addScaledVector(f, 2.2); SAT.anchor.y -= .45; SAT.yaw.setFromUnitVectors(V(0, 0, -1), f);
-      SAT.save = { xr: true, near: cam.near, far: cam.far }; cam.near = .12; cam.far = Math.max(cam.far, R * XR_S * 1.3, (s.p.length() + 2) * XR_S);
+      SAT.save = { xr: true, near: cam.near, far: cam.far }; SAT.setS(XR_S);
       panel.position.copy(hp).addScaledVector(f, .5).addScaledVector(V().crossVectors(f, V(0, 1, 0)), .42); panel.position.y -= .42; panel.lookAt(hp);
     } else {
       SAT.save = { pos: cam.position.clone(), min: ctl.minDistance, max: ctl.maxDistance, near: cam.near, pol: ctl.maxPolarAngle };
@@ -2192,8 +2224,8 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
   };
   // a quick pinch or trigger pull in VR: once on a satellite selects it, twice within 0.8 s rides it. On the one you ride:
   // once brings its card back, twice leaves it; twice in empty space while riding leaves too
-  SAT.pick = (o, d) => {
-    if (!SAT.on) return false; const s = SAT.hit(o, d), now = performance.now(), twice = SAT.last && SAT.last.s === s && now - SAT.last.t < 800;
+  SAT.pick = (o, d, pre) => {                  // pre: the satellite the press started on, if the ray has slipped off it since
+    if (!SAT.on) return false; const s = SAT.hit(o, d) || pre || null, now = performance.now(), twice = SAT.last && SAT.last.s === s && now - SAT.last.t < 800;
     if (!s && !SAT.riding) return false;
     if (s && !twice) { if (s === SAT.riding) SAT.showCard(s); else SAT.select(s); }
     SAT.last = twice ? null : { s, t: now }; if (twice) { if (s) SAT.ride(s); else SAT.leave(); }
@@ -2213,6 +2245,8 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     const n = performance.now();
     if (tap0 && n - tap0.t < 400 && Math.hypot(e.clientX - tap0.x, e.clientY - tap0.y) < 30) { tap0 = null; SAT.ride(atScreen(e.clientX, e.clientY)); }
     else { tap0 = { t: n, x: e.clientX, y: e.clientY }; clickAt(e.clientX, e.clientY); } });
+  cv.addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; SAT.hovD = !XR.session && SAT.on && !e.buttons ? atScreen(e.clientX, e.clientY) : null; cv.style.cursor = SAT.hovD ? 'pointer' : ''; });
+  cv.addEventListener('pointerleave', () => { SAT.hovD = null; cv.style.cursor = ''; });
   $('leave').addEventListener('click', () => SAT.leave());
   addEventListener('keydown', e => { if (e.key === 'Escape') { if (SAT.riding) SAT.leave(); else if (SAT.card.s) SAT.hideCard(); else SAT.select(null); } });
   const satSync = () => { SAT.on = $('oSat').checked; satG.visible = SAT.on; if (!SAT.on) { SAT.leave(); SAT.select(null); } if (panel.visible) drawPanel(); };

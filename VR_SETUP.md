@@ -74,7 +74,9 @@ clouds are two smooth spheres with no relief and no 3D-texture reads, the lighte
 
 Satellites (button on the panel): point at a satellite and pinch or pull the trigger twice to go there. The Earth is then
 120 m in radius around you, with the satellite 2 m ahead; a red **Leave satellite** button appears on the panel (the Face *city* button also reads Leave), and two pinches on the satellite itself or in empty space also
-bring you back.
+bring you back. While you ride, pinch (or hold the trigger) and move to go round the satellite, and pull two hands together
+or apart (or use Size − / +, or the thumbstick) to move away from it or back. A satellite your ray is on shows a faint halo;
+pinch while you see it.
 
 Performance in VR:
 - The page asks the headset for 72 Hz (a Quest 2 may otherwise run the browser at 90 Hz). Add `?hz=90` to keep 90.

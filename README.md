@@ -119,8 +119,15 @@ saw them; selecting nothing brings it back. `sat_images.py` makes the pictures a
 The pictures are WebP, about 8 MB together at the default sizes (whole-day and full-disk pictures 4096 px wide, Landsat and
 Sentinel-2 strips 8192 px). `--no-sat-images` leaves them out.
 
+**Finding one with the pointer:** a satellite the mouse is over, or a VR controller or hand ray is on, gets a faint
+see-through halo: that is the area where a click or pinch picks it (a little larger than the model, and never smaller than
+about 3° across, so a hand ray can hold it). In VR a pinch also counts for the satellite the ray was on a moment before,
+because closing the fingers pulls a hand ray off its target.
+
 **Go to a satellite:** double-click it (double-tap; in VR pinch twice). The globe is turned and moved so you sit just behind the
-satellite, level, flying forward; drag to look around it. A **card** says what it is: launch date, instruments and resolution,
+satellite, level, flying forward; drag to look around it. In VR, pinch (or hold the trigger) and move your hand to go round
+the satellite, and pull two hands together or apart to move away from it or back (the panel's Size − / Size + and the
+thumbstick do the same): all the way out, the whole Earth floats in front of you with the satellite still in place. A **card** says what it is: launch date, instruments and resolution,
 what it gives this globe, its height and position now, and where its orbit came from. Close the card with its × or Esc; in VR,
 pinch the card (or point at it and pull the trigger). Click the satellite again (VR: pinch it once, or the panel's **Info card**
 button) to bring the card back. While you are there, heights are shown true to scale (Height × 1) and an animation is paused;
@@ -131,8 +138,8 @@ it twice), the VR panel's red **Leave satellite** button, or two pinches in empt
 
 **What it sees now (the box):** under each low-orbit imaging satellite (Landsat 8 and 9, Sentinel-2A/2B/2C, Terra, Suomi NPP)
 a box on the ground marks roughly what its imager is looking at: a square as wide as its swath (185 km, 290 km, 2,330 km and
-3,060 km), turned along its track and moving with it. The box is **red** where that satellite's picture of the day has data
-under it, and a **grey outline** where it has none: over open sea (Landsat and Sentinel-2 record land and coasts), on the
+3,060 km), turned along its track and moving with it. Only its outline is drawn, so the picture inside stays clear. The
+outline is **red** where that satellite's picture of the day has data under it, and **grey** where it has none: over open sea (Landsat and Sentinel-2 record land and coasts), on the
 night side (these imagers record reflected sunlight), in gaps in the archive, on a page built without the pictures, and at
 any moment outside the UTC day the picture is of (so in the 48-hour playback the boxes turn grey after midnight UTC). The
 geostationary satellites see a whole face of the Earth and get no box; neither does the ISS. For this the page carries a
@@ -259,6 +266,7 @@ appears 1 m in front of you with the city facing you, and a control panel below 
 | Name a star | Point and click the trigger | Point and pinch quickly | Look at it and pinch quickly |
 | Layers, spin, size, face the city, exit | Point at the panel and click | Point at the panel and pinch | Look at a button and pinch |
 | Select a satellite / go there | Click it once / twice | Pinch once / twice | Look at it, pinch once / twice |
+| Riding: go round the satellite / move away | Hold trigger and move; both triggers together or apart, thumbstick, or Size − / + | Pinch and move; both hands together or apart, or Size − / + | Pinch and move; both hands, or Size − / + |
 | Leave the satellite you ride | Panel: **Leave satellite**, or click the satellite twice | The same, with pinches | Look at the button or the satellite and pinch (twice on the satellite) |
 | Close the satellite card | Point at the card and click | Point at the card and pinch | Look at the card and pinch |
 | Play the next 48 hours | Panel: Play 48 h, speed button, time slider | The same | The same |
@@ -430,3 +438,15 @@ round brings back three things, written afresh:
 - **Tested** headless (Chrome, SwiftShader): boxes red/grey over the day, zoom limits, leaving by double-click, and in an
   emulated Quest 2 the Leave satellite button and two pinches; with Satellites off the page is pixel-identical to the
   previous code (8 views). Not yet on a real headset.
+
+### Fourth round (22 Dec 2026): after a look in the headset
+
+- **Riding in VR:** `SAT.S` (metres per Earth radius, 120 at the start, 0.25 to 150, `SAT.setS` moves the clip planes too)
+  replaces the fixed scale; in `xrFrame` a one-hand grab premultiplies `SAT.yaw` (rotation about the anchor, where the
+  satellite sits), two hands and the thumbstick change `SAT.S`, and Size − / + act on it while riding. The ridden model
+  grows as you back away, as on a screen.
+- **The box** is an outline only (about 3.5 px red, 2 px grey), no fill.
+- **Halo and reach:** `grabR` is the pick radius for `SAT.hit` and the halo's size; halos follow `SAT.hovXR` (controller and
+  hand rays, set in `xrFrame`), `SAT.hovD` (mouse) and `SAT.flash` (a press, also the only cue on Vision Pro, which has no
+  ray before the pinch). `XR.satHov` remembers what each ray was on for 0.4 s; `onSelStart` keeps it as `g.sat` and
+  `SAT.pick(o, d, pre)` uses it when the ray has slipped. `globeHit` now uses the holder's scale (it was wrong while riding).
