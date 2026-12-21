@@ -39,6 +39,8 @@ Outputs (in --out, default ./globe_<stamp>/):
   ground_<stamp>.jpg        ground only (day/night, city lights)
   cloudalpha_<stamp>.jpg    cloud opacity, greyscale
   cloudheight_<stamp>.png   cloud-top height, greyscale 0..255 = 0..20 km (half resolution)
+  daymap_<stamp>.jpg        the daytime base map alone, lights_<stamp>.jpg city lights (half resolution): for the
+                            page's 48-hour playback, which moves day and night
   layers_<stamp>.json       metadata (sun position, sources, height scale)
   globe_<stamp>.html        simple viewer with the combined texture embedded
 """
@@ -775,7 +777,8 @@ def main():
 
     paths = {"texture": os.path.join(out, f"texture_{stamp}.jpg"), "ground": os.path.join(out, f"ground_{stamp}.jpg"),
              "alpha": os.path.join(out, f"cloudalpha_{stamp}.jpg"), "height": os.path.join(out, f"cloudheight_{stamp}.png"),
-             "meta": os.path.join(out, f"layers_{stamp}.json"), "html": os.path.join(out, f"globe_{stamp}.html")}
+             "meta": os.path.join(out, f"layers_{stamp}.json"), "html": os.path.join(out, f"globe_{stamp}.html"),
+             "daymap": os.path.join(out, f"daymap_{stamp}.jpg"), "lights": os.path.join(out, f"lights_{stamp}.jpg")}
     settings = {"width": W, "quality": a.quality, "no_official": a.no_official, "no_goes_imagery": a.no_goes_imagery,
                 "gmgsi_invert": a.gmgsi_invert, "cloud_dt": [dta, dtb], "script_mtime": int(os.path.getmtime(os.path.abspath(__file__)))}
 
@@ -988,11 +991,16 @@ def main():
     put("alpha", lambda f: Image.fromarray((alpha * 255 + 0.5).astype(np.uint8)).save(f, "JPEG", quality=85))
     hz = Image.fromarray((Zfin / ZMAX * 255 + 0.5).astype(np.uint8)).resize((W // 2, H // 2), Image.BILINEAR)
     put("height", lambda f: hz.save(f, "PNG"))
+    # the two base maps on their own, so the page can move day and night (its "next 48 hours" playback)
+    if day is not None: put("daymap", lambda f: Image.fromarray(day).save(f, "JPEG", quality=a.quality))
+    if night is not None:
+        nl_all = np.clip((np.asarray(Image.fromarray(night).resize((W // 2, H // 2), Image.BILINEAR), np.float32).mean(axis=2) / 255 - 0.08) / 0.92, 0, 1) ** 1.6
+        put("lights", lambda f: Image.fromarray((nl_all * 255 + 0.5).astype(np.uint8)).save(f, "JPEG", quality=88))
     meta = {"stamp": stamp, "utc": t.strftime("%Y-%m-%dT%H:%M:00Z"), "sun": [round(dec, 3), round(sublon, 3)],
             "height_max_m": ZMAX, "gfs": gfs.label if gfs else None,
             "city": {k: city[k] for k in ("label", "lat", "lon", "tz")},
             "sources": {k: round(100 * v / tot, 1) for k, v in stats.items()}, "settings": settings,
-            "files": {k: os.path.basename(v) for k, v in paths.items() if k not in ("meta", "html")}}
+            "files": {k: os.path.basename(v) for k, v in paths.items() if k not in ("meta", "html") and os.path.exists(v) or k in ("texture",)}}
     def write_bytes(f, b):
         with open(f, "wb") as fh: fh.write(b)
     def write_json(f, obj):

@@ -1,49 +1,58 @@
-Orbit lookup for 2024-07-24 09:00 UTC, run 2026-12-21 02:18 UTC
-1. SatChecker (IAU), element set nearest to that moment
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=25544&id_type=catalog&epoch=2460515.87500
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=39084&id_type=catalog&epoch=2460515.87500
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=49260&id_type=catalog&epoch=2460515.87500
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=40697&id_type=catalog&epoch=2460515.87500
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=42063&id_type=catalog&epoch=2460515.87500
-   waiting 20 seconds, then one more try
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=25544&id_type=catalog&epoch=2460515.87500
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=39084&id_type=catalog&epoch=2460515.87500
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=49260&id_type=catalog&epoch=2460515.87500
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=40697&id_type=catalog&epoch=2460515.87500
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=42063&id_type=catalog&epoch=2460515.87500
-2. SatChecker, all element sets of the days around that moment
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=25544&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=39084&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=49260&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=40697&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
-   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=42063&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
-3. Internet Archive copies of CelesTrak's lists from around that date
-   ok, 4032 characters: https://web.archive.org/web/20240724090000id_/https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle
-   ok, 27216 characters: https://web.archive.org/web/20240724090000id_/https://celestrak.org/NORAD/elements/gp.php?GROUP=resource&FORMAT=tle
-   ok, 4032 characters: https://web.archive.org/web/20240724090000id_/https://celestrak.org/NORAD/elements/stations.txt
-   ok, 27216 characters: https://web.archive.org/web/20240724090000id_/https://celestrak.org/NORAD/elements/resource.txt
+Orbit lookup for 2024-07-24 09:00 UTC, run 2026-12-21 14:31 UTC with satellites.py
+(the previous run, 2026-12-21 02:18 UTC, found SatChecker down with HTTP 503 and took 14-day-old elements from the
+ Internet Archive; this time SatChecker answered for every satellite)
+Source: IAU CPS SatChecker (satchecker.cps.iau.org), the element set nearest to that moment
+Machine-readable copy, which package_globe_v2.sh --tle reads: izmir_orbits.json
 
 RESULT
-   ISS          elements of 2024-07-25 12:50 UTC, 1.2 days away; from CelesTrak list kept by the Internet Archive
-   Landsat 8    elements of 2024-08-07 03:47 UTC, 13.8 days away; from CelesTrak list kept by the Internet Archive
-   Landsat 9    elements of 2024-08-07 02:58 UTC, 13.7 days away; from CelesTrak list kept by the Internet Archive
-   Sentinel-2A  elements of 2024-08-07 01:57 UTC, 13.7 days away; from CelesTrak list kept by the Internet Archive
-   Sentinel-2B  elements of 2024-08-07 02:47 UTC, 13.7 days away; from CelesTrak list kept by the Internet Archive
-   5 of 5 satellites
+   ISS           25544  elements of 2024-07-24 07:28 UTC, 0.1 days away; from SatChecker
+   Landsat 8     39084  elements of 2024-07-24 11:49 UTC, 0.1 days away; from SatChecker
+   Landsat 9     49260  elements of 2024-07-24 09:21 UTC, 0.0 days away; from SatChecker
+   Sentinel-2A   40697  elements of 2024-07-24 12:21 UTC, 0.1 days away; from SatChecker
+   Sentinel-2B   42063  elements of 2024-07-24 11:31 UTC, 0.1 days away; from SatChecker
+   GOES-16       41866  elements of 2024-07-24 10:07 UTC, 0.1 days away; from SatChecker
+   GOES-18       51850  elements of 2024-07-24 09:49 UTC, 0.0 days away; from SatChecker
+   Himawari-9    41836  elements of 2024-07-24 13:21 UTC, 0.2 days away; from SatChecker
+   Meteosat-10   38552  elements of 2024-07-24 07:02 UTC, 0.1 days away; from SatChecker
+   Meteosat-9    28912  elements of 2024-07-24 03:49 UTC, 0.2 days away; from SatChecker
+   Terra         25994  elements of 2024-07-24 12:29 UTC, 0.1 days away; from SatChecker
+   Suomi NPP     37849  elements of 2024-07-24 12:58 UTC, 0.2 days away; from SatChecker
+   12 of 12 satellites
 
 ELEMENT SETS
 ISS
-1 25544U 98067A   24207.53515204  .00018048  00000+0  32004-3 0  9992
-2 25544  51.6402 125.3486 0010184 105.3769  81.3452 15.50259883464490
+1 25544U 98067A   24206.31145938  .00018686  00000-0  33154-3 0  9996
+2 25544  51.6398 131.4133 0010223 100.6505  92.3128 15.50217074464309
 Landsat 8
-1 39084U 13008A   24220.15801787  .00000867  00000+0  20248-3 0  9992
-2 39084  98.2263 289.1451 0001458 108.7709 251.3647 14.57129325610831
+1 39084U 13008A   24206.49283345  .00001023  00000-0  23717-3 0  9997
+2 39084  98.2275 275.6478 0001222 109.3287 250.8043 14.57106644608841
 Landsat 9
-1 49260U 21088A   24220.12366449  .00000871  00000+0  20329-3 0  9999
-2 49260  98.2292 289.0880 0001353  89.2937 270.8416 14.57114256152103
+1 49260U 21088A   24206.38969865  .00001072  00000+0  24798-3 0  9990
+2 49260  98.2302 275.5180 0001287  94.2596 265.8749 14.57123262150110
 Sentinel-2A
-1 40697U 15028A   24220.08165399  .00000301  00000+0  13154-3 0  9993
-2 40697  98.5665 293.6221 0001124  95.7768 264.3543 14.30824340476623
+1 40697U 15028A   24206.51523107  .00000389  00000-0  16504-3 0  9999
+2 40697  98.5675 280.2519 0001161  93.3349 266.7966 14.30815028474688
 Sentinel-2B
-1 42063U 17013A   24220.11663814  .00000302  00000+0  13190-3 0  9998
-2 42063  98.5671 293.6545 0001181  93.4768 266.6550 14.30810756387547
+1 42063U 17013A   24206.48027337  .00000383  00000-0  16285-3 0  9994
+2 42063  98.5681 280.2145 0001150  94.7299 265.4016 14.30821297385594
+GOES-16
+1 41866U 16071A   24206.42176334 -.00000249  00000-0  00000-0 0  9990
+2 41866   0.0861 257.3203 0000440 219.3813 262.5532  1.00271505 28151
+GOES-18
+1 51850U 22021A   24206.40949315  .00000096  00000+0  00000+0 0  9998
+2 51850   0.0085 148.4563 0000463 336.4071 188.1514  1.00270852   241
+Himawari-9
+1 41836U 16064A   24206.55686168 -.00000276  00000-0  00000+0 0  9993
+2 41836   0.0388 206.5060 0001027 281.5369 155.9401  1.00271370 28350
+Meteosat-10
+1 38552U 12035B   24206.29362951 -.00000008  00000-0  00000-0 0  9994
+2 38552   3.0463  61.2419 0000027 284.7814  62.2088  1.00272941 43905
+Meteosat-9
+1 28912U 05049B   24206.15962035  .00000123  00000+0  00000+0 0  9999
+2 28912   7.7683  60.5576 0000896   5.5672 339.3740  1.00268966    54
+Terra
+1 25994U 99068A   24206.52070668  .00001169  00000-0  25364-3 0  9999
+2 25994  98.0462 268.9097 0000981 205.9787 262.4952 14.59884687308615
+Suomi NPP
+1 37849U 11061A   24206.54062728  .00000238  00000-0  13349-3 0  9994
+2 37849  98.7222 143.9606 0001672 114.3150 245.8201 14.19534560660162

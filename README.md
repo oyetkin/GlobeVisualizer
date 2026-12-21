@@ -8,8 +8,9 @@ real sun position, a star map placed for that instant, and a pin on the city you
 [![The globe for İzmir, 24 July 2024, 12:00 local time](docs/izmir_globe.jpg)](https://oyetkin.github.io/GlobeVisualizer/docs/izmir.html)
 
 **[▶ Open the interactive globe](https://oyetkin.github.io/GlobeVisualizer/docs/izmir.html)**: spin it, zoom in on the
-3D clouds, hover the stars. It's the file the example below produces, at 4096 px (10 MB with the terrain data, so give it a few
-seconds to load). [`docs/izmir.html`](docs/izmir.html) is the same file; download it to open it offline.
+3D clouds, hover the stars, switch on **Satellites** to see the weather satellites that took the pictures (double-click one to fly
+with it), or play **the next 48 hours** as the Earth turns. It's the file the example below produces, at 4096 px (about 13 MB
+with the terrain data, so give it a few seconds to load). [`docs/izmir.html`](docs/izmir.html) is the same file; download it to open it offline.
 Opened in Meta Quest Browser or in Safari on Apple Vision Pro, the same page has an **Enter VR** button
 (see [In VR](#in-vr-proof-of-concept)).
 
@@ -61,30 +62,69 @@ or `-p LAT,LON,LABEL`.
 
 ## Satellites
 
-Pages get a **Satellites** switch (Layers menu, and a button on the VR panel), off at the start. It shows the ISS, Landsat 8,
-Landsat 9 and the Sentinel-2 satellites in orbit at the time of the picture: each one's position at that moment, its path over
+Pages get a **Satellites** switch (Layers menu, and a button on the VR panel), off at the start. It shows **the satellites
+whose data make the globe**, plus a few others for interest, each at its position for the moment shown, with its path over
 the turning Earth (the last orbit faint, the next one bright), a line down to the point beneath it, and a simple 3D model.
-Heights are true to scale; the models are drawn far larger than life so they can be seen. In animations they move with the timeline.
+Heights are true to scale; the models are drawn far larger than life so they can be seen.
 
-**Go to a satellite:** double-click it (double-tap on a touch screen; in VR point at it and pinch or pull the trigger twice).
-The globe is turned and moved so you sit just behind the satellite, level, flying forward; drag to look around it. While you
-are there, heights are shown true to scale (Height × 1) and an animation is paused. **Leave** with the button, Esc, the VR
-panel's Leave button, or two pinches in empty space.
+| Satellite | What it gives this globe |
+|---|---|
+| GOES-East: GOES-16 (to 7 Apr 2025), GOES-19 (from then) | Cloud mask, cloud-top height and 10.3 µm infrared, Americas and Atlantic |
+| GOES-West: GOES-17 (to 4 Jan 2023), GOES-18 (from then) | The same for the eastern Pacific |
+| Himawari-8 (to 13 Dec 2022), Himawari-9 (from then) | Cloud mask and cloud-top height, Asia, Australia, western Pacific |
+| Meteosat at 0°: Meteosat-11 (to 21 Mar 2023), Meteosat-10 (from then) | Infrared for Europe and Africa, through NOAA's GMGSI mosaic |
+| Meteosat over the Indian Ocean: Meteosat-8 (to 1 Jun 2022), Meteosat-9 (from then) | Infrared for the Indian Ocean and Asia, through GMGSI |
+| Terra | The day map: NASA's Blue Marble Next Generation (2004 MODIS mosaic) |
+| Suomi NPP | City lights: NASA's Black Marble 2016 (VIIRS day/night band) |
+| ISS, Landsat 8 and 9, Sentinel-2A/2B/2C | Not used for the picture; shown for interest |
+
+Which GOES, Himawari and Meteosat are shown follows the date, the same way `build_globe.py` picks its data (the GMGSI files
+themselves name the satellites they were made from, e.g. `platform: G18,G19,H-9,Meteosat9,Meteosat10` in December 2026).
+Meteosat-9 and -10 are no longer held over the equator, so their paths are tall figures of eight, several degrees north and
+south of the equator each day; GOES and Himawari stay almost on one point.
+
+**Select a satellite:** click it (tap on a touch screen; in VR point at it and pinch or pull the trigger once). Its path is
+drawn thick. Click empty space or press Esc to clear.
+
+**Go to a satellite:** double-click it (double-tap; in VR pinch twice). The globe is turned and moved so you sit just behind the
+satellite, level, flying forward; drag to look around it. A **card** says what it is: launch date, instruments and resolution,
+what it gives this globe, its height and position now, and where its orbit came from. Close the card with its × or Esc; in VR,
+pinch the card (or point at it and pull the trigger). Click the satellite again (VR: pinch it once, or the panel's **Info card**
+button) to bring the card back. While you are there, heights are shown true to scale (Height × 1) and an animation is paused;
+the 48-hour playback (below) keeps going, so you can fly along. **Leave** with the button, Esc, the VR panel's Leave button, or
+two pinches in empty space.
 
 Positions come from orbital elements (TLEs) run through the standard SGP4 model
 ([satellite.js](https://github.com/shashwatak/satellite-js), MIT, in `vendor/`). `satellites.py` looks the elements up when the
 page is built, with no account and nothing to install: CelesTrak for the last two weeks; for earlier dates the IAU CPS
 SatChecker service, then Space-Track if `SPACETRACK_USER` / `SPACETRACK_PASS` are set, then copies of CelesTrak's lists kept
-by the Internet Archive. Answers are kept in `cache/tle/`. A satellite whose nearest elements are too far from the picture's
-time is left out, and so is one not yet launched. If no source answers, the page is simply built without satellites;
-`--no-satellites` skips the lookup, and `--tle FILE` uses your own element sets. `./satellites.py --time 2024-07-24T09:00Z`
-shows what would be used. To add satellites, edit the list at the top of `satellites.py`.
+by the Internet Archive (stations, resource and weather lists). Answers are kept in `cache/tle/`. A satellite whose nearest
+elements are too far from the picture's time is left out (ISS 10 days, other low orbits 45, geostationary 120), and so is one
+not yet launched or not doing its job then; a geostationary satellite with no usable elements is still drawn, at its station
+longitude on the equator, without a path, and its card says so. If no source answers, the page is simply built without the
+others; `--no-satellites` skips the lookup, and `--tle FILE` uses your own element sets (text, or a JSON file `satellites.py`
+saved, which keeps each set's source). `./satellites.py --time 2024-07-24T09:00Z` shows what would be used. To add satellites,
+edit the list at the top of `satellites.py` (each entry has the card text and the dates it was in service).
 
 How exact the positions are depends on how close in time the elements are to the picture; the build prints this for each
-satellite. Elements from the same day are good to a few kilometres. The Internet Archive only saves the lists every few
-days to weeks, so its elements can be two weeks off, and positions then drift along the path by tens of kilometres
-(more if the satellite adjusted its orbit in between). The İzmir example pages were built from
-[`docs/izmir_orbits.txt`](docs/izmir_orbits.txt): ISS elements 1.2 days from the picture, the others about 14 days.
+satellite. Elements from the same day are good to a few kilometres; two weeks off, positions drift along the path by tens of
+kilometres. The İzmir example pages use [`docs/izmir_orbits.json`](docs/izmir_orbits.json) (log:
+[`docs/izmir_orbits.txt`](docs/izmir_orbits.txt)): all twelve satellites from SatChecker, every element set within 0.2 days of
+the picture.
+
+## The next 48 hours
+
+Still pages with cloud layers have a **Next 48 h** bar (top left; at the bottom on phones): play, a time slider over the 48 hours
+after the picture, and a speed of **1×, 2×, 4×, 8×, 16×, 32× or 48× real time** (48×: a day in half an hour). Seen from
+space, the stars hold still and the Earth turns under them; the sun moves, so day, night, twilight and the city lights follow
+it; the satellites fly their orbits, their paths redrawn as they go. The caption shows the moment shown, in the city's time.
+The clouds stay as photographed: there are no pictures of the clouds after the picture's moment (for clouds that move, see
+the animation below). **Go to *city*** turns the view back to the city wherever the Earth has turned. In VR the panel has the
+same row: Play 48 h, a speed button that steps through the speeds, and the time slider.
+
+To move day and night, the page carries the day map and the city lights on their own (about 1 MB more at 4096 px). New builds
+save them as `daymap_<stamp>.jpg` and `lights_<stamp>.jpg`; for older builds the packager takes them from the base maps in
+`cache/`. `--no-time` leaves the playback out. Animations (`--animate`) keep their own timeline instead.
 
 ## Cloud rendering experiments
 
@@ -151,6 +191,8 @@ A time whose data is not published yet is left out with a warning (`--strict` st
 | Run benchmark | Keeps the current view and switches features off one at a time (about 3.5 s each, ~30 s in all), then lists frame rate, frame time and GPU time for each; your settings are restored afterwards. In VR: the Benchmark button, results beside the panel. Also in the console as `globe.bench` |
 | Terrain (relief) | Off at start. Raises the land by its height (ETOPO1 elevation, 10′ ≈ 18 km grid) with hill shading. The same Height × value exaggerates terrain and cloud tops, and clouds never sit below the ground, so mountains and clouds stay in proportion |
 | Height × | Exaggeration of cloud heights and terrain, ×1 to ×60 |
+| Satellites | Off at start. Click a satellite to select it (thick path), double-click to go there and see its card; see [Satellites](#satellites) |
+| Next 48 h | Play, time slider and speed (1×–48× real time) for the 48 hours after the picture; see [The next 48 hours](#the-next-48-hours) |
 | Enter VR | Shown in VR browsers (Meta Quest Browser, Safari on Apple Vision Pro) when the page is served over https |
 
 ### In VR (proof of concept)
@@ -166,6 +208,9 @@ appears 1 m in front of you with the city facing you, and a control panel below 
 | Resize | Both triggers and pull apart / together, or thumbstick up/down | Pinch with both hands and pull apart / together | Pinch with both hands and pull apart / together |
 | Name a star | Point and click the trigger | Point and pinch quickly | Look at it and pinch quickly |
 | Layers, spin, size, face the city, exit | Point at the panel and click | Point at the panel and pinch | Look at a button and pinch |
+| Select a satellite / go there | Click it once / twice | Pinch once / twice | Look at it, pinch once / twice |
+| Close the satellite card | Point at the card and click | Point at the card and pinch | Look at the card and pinch |
+| Play the next 48 hours | Panel: Play 48 h, speed button, time slider | The same | The same |
 
 Your tracked hands are drawn as dots and lines, and a ring between thumb and index finger closes as you pinch
 and turns gold while the pinch is held (the headset asks once for hand-tracking permission; add `?hands=0` to the
@@ -220,7 +265,8 @@ December 2022, then Himawari-9.
 | `--hard-clouds` | Leave out the soft-cloud data (about 0.9 MB) and the Soft clouds option |
 | `--depth-on` | Start with Cloud depth on |
 | `--no-satellites` | Leave the satellites out (no lookup of orbital elements) |
-| `--tle FILE` | Take orbital elements from this file first (two- or three-line element sets, or a `cache/tle/*.json`) |
+| `--tle FILE` | Take orbital elements from this file first (two- or three-line element sets, or a `cache/tle/*.json` / `docs/izmir_orbits.json`) |
+| `--no-time` | Leave out the next-48-hours playback and its day/night maps |
 | `--stylized` | Lightweight stylized page: plain textured Earth, clouds as two smooth see-through spheres (high; low and middle) split by cloud-top height. Leaves out the terrain and soft-cloud data (about 2.6 MB smaller). Layers menu and VR panel get High clouds / Low clouds switches in place of 3D tops, Soft, Depth and Terrain. Works with `--animate` |
 | `--terrain-on`, `--dem FILE` | Start with terrain shown; use another elevation netCDF |
 | `--cdn` | Load three.js from jsDelivr instead of embedding it |
@@ -240,8 +286,9 @@ build at 8192 px (about 1.5 GB at `--width 4096`).
 
 - **Dates from 2021 on.** The global infrared mosaic (GMGSI) and the GFS archive on AWS start in 2021.
   GOES-16 data start in 2017 and Himawari-8 cloud products in 2019.
-- **No Meteosat data.** Europe, Africa and the Indian Ocean come from GMGSI plus GFS (about 8 km), coarser than
-  the GOES and Himawari regions (2 km).
+- **No full-resolution Meteosat data.** Europe, Africa and the Indian Ocean come from GMGSI (which includes Meteosat
+  infrared at about 8 km) plus GFS, coarser than the GOES and Himawari regions (2 km).
+- **The 48-hour playback keeps the clouds still.** Only the Earth's turn, the sun, the stars and the satellites move.
 - **Polar caps.** Beyond about 75° latitude no geostationary satellite sees well, so clouds fade out there.
 - **Mirror-reversed constellations.** The star map is seen from outside the celestial sphere, as on a
   classic celestial globe.
@@ -258,7 +305,36 @@ build at 8192 px (about 1.5 GB at `--width 4096`).
 ## Credits and licences
 
 Code: MIT licence (see `LICENSE`). Satellite and model data: NOAA/NESDIS and NOAA/NCEP (US government
-works). Base maps: NASA Blue Marble and Black Marble via NASA GIBS. Star data:
+works). Orbital elements: IAU CPS SatChecker, CelesTrak, Space-Track (18th Space Defense Squadron), as available. Base maps: NASA Blue Marble and Black Marble via NASA GIBS. Star data:
 [d3-celestial](https://github.com/ofrohn/d3-celestial) © Olaf Frohn, BSD-3 (`vendor/LICENSE-d3-celestial.txt`).
 3D rendering: [three.js](https://threejs.org), MIT (`vendor/LICENSE-three.js.txt`). City lookups not in
 the built-in table: © OpenStreetMap contributors (Nominatim).
+
+## Handoff notes: what changed on 21 Dec 2026 (for the next Claude working on this repo)
+
+Written for the Fable instance that added the satellites (commits e8026a4 to c40a41d), by a Claude session in Anthropic's cloud
+workspace, which can reach SatChecker, NOAA's AWS buckets and NASA GIBS but not celestrak.org.
+
+- **Orbital elements fetched for real.** SatChecker answered this time (your run at 02:18 UTC got HTTP 503 and fell back to
+  14-day-old Internet Archive lists). `docs/izmir_orbits.json` now holds element sets within 0.2 days of 2024-07-24 09:00 UTC
+  for all twelve satellites; `docs/izmir_orbits.txt` is the log. Rebuild the İzmir pages with
+  `./package_globe_v2.sh [--stylized] -c Izmir -w 4096 --tle docs/izmir_orbits.json <build>/texture_20240724T0900Z.jpg`.
+- **`satellites.py`:** the list now includes the data satellites (GOES-16/17/18/19, Himawari-8/9, Meteosat-8/9/10/11, Terra,
+  Suomi NPP), each with `used` (service dates; out-of-service ones are skipped), `slot` (station longitude for a geostationary
+  satellite without elements, drawn there with no path), `info` and `role` (card text). The Archive lookup also reads
+  CelesTrak's `weather` list. A JSON file given with `--tle` keeps each set's original source. Output records carry
+  `launched`, `info`, `role`, `slot`; `l1`/`l2` are `null` for station-only entries.
+- **`package_globe_v2.sh` page:** new models (`goes`, `himawari`, `msg`, `terra`, `npp`); click selects and draws the path as a
+  screen-space ribbon (`ribMat`, clipped where the path passes behind the eye when riding); the card (`#satcard`; in VR a
+  canvas plane `SAT.cardMesh`, closed by `SAT.cardHit` in `onSelStart`, and the panel's Satellites button becomes *Info card*
+  while riding); paths are redrawn at most three per frame, each after about 1/120 of its orbit. GEO rides widen `cam.far` in VR.
+- **Next 48 hours:** still pages reuse the animation timeline (`AN`, `#anim`, the VR time row) with `TL48`; `timeSet(ms)` moves the
+  sun (subsolar-point change from the picture's moment), turns `sky`/`zen` back and turns `world` by the sidereal angle
+  (added to `world.rotation.y`, so VR spin and thumbstick still work). The ground shader rebuilds `build_globe.py`'s day/night
+  recipe from `uDayM`/`uNightM` when `uDyn` is 1 (any moment but the picture's). Star picking uses `starScene()` (scene
+  coordinates) since the Earth can be turned on a screen too; `centreOnCity()` follows the turn.
+- **`build_globe.py`** also writes `daymap_<stamp>.jpg` and `lights_<stamp>.jpg`; the packager falls back to `cache/day_N.jpg` /
+  `night_N.jpg` for older builds, and `--no-time` drops the feature.
+- **Tested** headless (Chrome, SwiftShader) at 1280×800 and as a 390×844 phone: selection by click and tap, double-click /
+  double-tap ride, card open/close, 12 h and 30 h jumps, 48× playback, the VR card and panel drawn to canvas (a real headset
+  test is still to do). All work was committed straight to `main`; no other branches exist.

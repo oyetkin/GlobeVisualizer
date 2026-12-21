@@ -31,7 +31,10 @@
 #                         spheres above it (high cloud: cirrus and storm tops; low and middle cloud), split by the
 #                         measured cloud-top height. No relief, no terrain data, no soft-cloud data; light enough for
 #                         a Quest 2 at full frame rate. Default output name ends in _stylized.html
-#       --no-satellites   leave out the satellites (ISS, Landsat 8 and 9, Sentinel-2). By default satellites.py looks up their
+#       --no-time         leave out the "next 48 hours" playback (it embeds the day map and city lights separately,
+#                         about 3-4 MB more at full width, so day and night can move)
+#       --no-satellites   leave out the satellites (the weather satellites whose data make the globe, Terra and Suomi NPP
+#                         for the base maps, and the ISS, Landsat 8/9, Sentinel-2). By default satellites.py looks up their
 #                         orbital elements for the time of the picture (CelesTrak; for past dates SatChecker, then the Internet
 #                         Archive) and the page gets a Satellites switch: paths, simple 3D models, double-click one to go there.
 #                         If no source answers, the page is built without them. --no-satellite works too
@@ -54,7 +57,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENDOR="$HERE/vendor"; THREE_VER=0.160.0; CEL_VER=0.7.35
-TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1; DEPTH_ON=0; STYL=0; SATS=1; TLE=""
+TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1; DEPTH_ON=0; STYL=0; SATS=1; TLE=""; TIME48=1
 BUILD=(); DOBUILD=0; ANIM=0; FRAMES=()
 
 while [[ $# -gt 0 ]]; do
@@ -74,6 +77,7 @@ while [[ $# -gt 0 ]]; do
     --hard-clouds) SOFT=0; shift;;
     --stylized) STYL=1; SOFT=0; DEM=none; shift;;
     --no-satellites|--no-satellite) SATS=0; shift;;
+    --no-time) TIME48=0; shift;;
     --tle) TLE="$2"; shift 2;;
     --animate) ANIM=1; shift;;
     --depth-on) DEPTH_ON=1; shift;;
@@ -161,7 +165,7 @@ fi
 
 STAMP=$(basename "$TEX" | grep -oE '[0-9]{8}T[0-9]{4}Z' || true)
 
-GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" GLOBE_DEPTH_ON="$DEPTH_ON" GLOBE_STYLIZED="$STYL" GLOBE_SATS="$SATS" GLOBE_TLE="$TLE" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
+GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" GLOBE_DEPTH_ON="$DEPTH_ON" GLOBE_STYLIZED="$STYL" GLOBE_SATS="$SATS" GLOBE_TLE="$TLE" GLOBE_TIME48="$TIME48" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
 import base64, datetime as dt, html, io, json, os, re, sys, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 tex, out, vendor, stamp, title, sub, width, quality, city, pin, star_r, stars_on, tz_name, exag, flat, cdn = sys.argv[1:17]
@@ -447,6 +451,40 @@ if stamp:
         sub = sub or "geostationary IR clouds · stars placed for this moment"
     print(f">> caption: {title}  |  {sub}")
 title = title or label; sub = sub or ""
+# "next 48 hours" playback (still pages with cloud layers): the day map and the city lights on their own, so the page can move
+# day and night. From the build (daymap_/lights_ files), or for older builds from the GIBS maps in the cache.
+day_raw = lights_raw = None
+if layers and not frames_cfg and os.environ.get("GLOBE_TIME48") != "0":
+    try:
+        import numpy as np
+        from PIL import Image
+        Image.MAX_IMAGE_PIXELS = None
+        d = Path(tex).parent; dm, lm = d / f"daymap_{stamp}.jpg", d / f"lights_{stamp}.jpg"
+        gw = Image.open(layers["ground"]).width; gw = min(gw, int(width)) if width else gw
+        dw = gw // 2 if os.environ.get("GLOBE_STYLIZED") == "1" else gw
+        def biggest(tag):
+            hits = []
+            for cd in {Path(os.environ.get("GLOBE_CACHE") or Path(os.environ["GLOBE_KIT"]) / "cache"), d.parent / "cache", Path(os.environ["GLOBE_KIT"]) / "cache"}:
+                if cd.is_dir(): hits += [(int(m.group(1)), cd / f.name) for f in cd.iterdir() if (m := re.fullmatch(rf"{tag}_(\d+)\.jpg", f.name))]
+            return max(hits)[1] if hits else None
+        dsrc = dm if dm.exists() else biggest("day")
+        nsrc = lm if lm.exists() else biggest("night")
+        if dsrc and nsrc:
+            im = Image.open(dsrc).convert("RGB")
+            if im.width != dw: im = im.resize((dw, dw // 2), Image.LANCZOS)
+            b = io.BytesIO(); im.save(b, "JPEG", quality=min(int(quality), 85)); day_raw = b.getvalue()
+            li = Image.open(nsrc)
+            if nsrc != lm:                                   # the raw night map: the same curve as build_globe.py's ground
+                nl = np.clip((np.asarray(li.convert("RGB").resize((gw // 2, gw // 4), Image.BILINEAR), np.float32).mean(axis=2) / 255 - 0.08) / 0.92, 0, 1) ** 1.6
+                li = Image.fromarray((nl * 255 + 0.5).astype(np.uint8))
+            else: li = li.convert("L")
+            if li.width != gw // 2: li = li.resize((gw // 2, gw // 4), Image.BILINEAR)
+            b = io.BytesIO(); li.save(b, "JPEG", quality=85); lights_raw = b.getvalue()
+            print(f">> 48-hour playback: day map {dw} px ({len(day_raw) / 1e6:.1f} MB) and city lights ({len(lights_raw) / 1e6:.1f} MB) from {dsrc.parent}")
+        else:
+            print(">> 48-hour playback: no separate day map / city lights found; the playback moves stars and satellites, not day and night")
+    except Exception as e:
+        print(f">> 48-hour playback: day/night maps skipped ({e})")
 if not out:
     span = f"{frames_cfg[0]['iso'][:16].replace('-', '').replace(':', '')}Z-{stamp}" if frames_cfg else (stamp or 'globe')
     out = f"earth_{span}_{re.sub(r'[^A-Za-z0-9]+', '_', norm(label) or 'pin')}{'_anim' if frames_cfg else ''}{'_stylized' if os.environ.get('GLOBE_STYLIZED') == '1' else ''}.html"
@@ -455,7 +493,8 @@ cfg = {"iso": iso, "lat": lat, "lon": lon, "label": label, "starR": float(star_r
        "layers": bool(layers), "exag": float(exag),
        "sun": lmeta["sun"] if layers else None, "zmax": lmeta.get("height_max_m", 20000) if layers else 20000,
        "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1", "soft": bool(soft_shape), "frames": frames_cfg, "tz": tz, "depthOn": os.environ.get("GLOBE_DEPTH_ON") == "1",
-       "stylized": bool(layers) and os.environ.get("GLOBE_STYLIZED") == "1"}
+       "stylized": bool(layers) and os.environ.get("GLOBE_STYLIZED") == "1",
+       "time48": os.environ.get("GLOBE_TIME48") != "0" and not frames_cfg and bool(iso), "daynight": bool(day_raw)}
 # satellites: orbital elements for the time of the picture (the middle of an animation); never a reason for the build to fail
 sats = []
 if os.environ.get("GLOBE_SATS") != "0" and (iso or frames_cfg):
@@ -465,7 +504,7 @@ if os.environ.get("GLOBE_SATS") != "0" and (iso or frames_cfg):
         ts = [_dt.datetime.strptime(f["iso"], "%Y-%m-%dT%H:%M:%SZ") for f in frames_cfg] if frames_cfg else [_dt.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")]
         mid = (ts[0] + (ts[-1] - ts[0]) / 2).replace(tzinfo=_dt.timezone.utc)
         sats = satellites.get_tles(mid, os.environ.get("GLOBE_CACHE") or Path(os.environ["GLOBE_KIT"]) / "cache", os.environ.get("GLOBE_TLE") or None)
-        print(">> satellites: " + (", ".join(f"{s_['name']} ({s_['src']}, {s_['age_days']:.1f} days from the picture)" for s_ in sats) or "none found; the page is built without them"))
+        print(">> satellites: " + (", ".join((f"{s_['name']} ({s_['src']}, {s_['age_days']:.1f} days from the picture)" if s_["l1"] else f"{s_['name']} (at its station)") for s_ in sats) or "none found; the page is built without them"))
     except Exception as e:
         print(f">> satellites: skipped ({e})")
 cfg["sats"] = sats
@@ -491,6 +530,12 @@ html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 sy
 #anim select{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:4px 6px;font:inherit}#play{min-width:2.6em}
 #btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 #leave{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:4;background:#7a4b12}#leave[hidden]{display:none}
+#anim.t48 #tname{color:#ffd27a;font-weight:600;white-space:nowrap}
+#satcard{position:fixed;left:16px;bottom:118px;width:min(360px,calc(100vw - 24px));box-sizing:border-box;z-index:6;background:rgba(8,16,30,.92);
+  border:1px solid var(--sc,#2b4a72);border-left-width:5px;border-radius:12px;padding:10px 14px 12px;font-size:14px;line-height:1.45;color:#d6e2f0}
+#satcard[hidden]{display:none}#satcard h2{margin:0 30px 6px 0;font:700 19px system-ui,sans-serif;color:var(--sc,#fff)}
+#satcard p{margin:0 0 7px}#satcard #scr{color:#ffd27a}#satcard #scl,#satcard #sco{color:#8fa6c0;font-size:12.5px;margin:0}
+#scx{position:absolute;top:6px;right:6px;min-height:32px;width:32px;padding:0;font-size:20px;line-height:1;background:transparent;color:#8fa6c0}#scx:hover{color:#fff}
 button{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:0 14px;min-height:44px;font:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offset:2px}
 #opts{background:rgba(8,16,30,.78);border:1px solid #1e3350;border-radius:10px;padding:6px 12px}
@@ -509,6 +554,8 @@ button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offse
   #cap{left:10px;right:10px;bottom:8px}
   #cap h1{font-size:19px;margin-bottom:2px}#cap div{font-size:12.5px;line-height:1.35}
   #cap small{display:block;font-size:10.5px;line-height:1.3;margin-top:2px}
+  #anim.t48{top:auto;bottom:118px;left:8px;right:8px;gap:8px;padding:6px 10px}#anim.t48 input{flex:1;width:auto;min-width:0}
+  #satcard{right:8px;left:8px;bottom:8px;width:auto;font-size:13.5px}
 }
 #load{position:fixed;inset:0;display:grid;place-items:center;color:#8aa;pointer-events:none}
 #tip,.tlab{position:fixed;pointer-events:none;background:rgba(6,12,24,.92);border:1px solid #2b4a72;border-radius:8px;padding:6px 10px;font-size:14px;line-height:1.35;color:#d6e2f0;white-space:nowrap;transform:translate(14px,-50%);z-index:5}
@@ -520,6 +567,7 @@ body.explore #c{cursor:crosshair}
 <div id="anim" hidden><button id="play" title="Play / pause (space)">❚❚</button><input id="tl" type="range" min="0" max="1000" value="0" aria-label="Time"><span id="tlab"></span><select id="spd" title="Speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
 <div id="fps" hidden></div>
 <button id="leave" hidden></button>
+<div id="satcard" hidden role="dialog" aria-label="About this satellite"><button id="scx" title="Close (Esc)" aria-label="Close">×</button><h2></h2><p id="sci"></p><p id="scr"></p><p id="scl"></p><p id="sco"></p></div>
 <div id="ui">
   <div id="btns"><button id="vr" disabled title="Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR">VR: use a headset</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
   <div id="opts">
@@ -554,7 +602,8 @@ import * as THREE from 'three'; import { OrbitControls } from 'orbit';
 const $ = id => document.getElementById(id);
 const CFG = JSON.parse($('cfg').textContent), SKY = JSON.parse($('sky').textContent);
 const D = Math.PI / 180;
-const SAT = { list: [], on: false, riding: null, last: null, save: null, frame() {}, pick: () => false, leave() {}, hit: () => null };   // filled in below when the page has satellites
+const SAT = { list: [], on: false, riding: null, sel: null, last: null, save: null, card: { s: null }, frame() {}, pick: () => false, leave() {}, hit: () => null,
+  select() {}, showCard() {}, hideCard() {}, cardOn: () => false, cardHit: () => false };   // filled in below when the page has satellites
 // Earth-fixed position for lat/lon (deg) at radius r; matches three.js SphereGeometry UVs
 const P = (lat, lon, r) => new THREE.Vector3(r * Math.cos(lat * D) * Math.cos(lon * D), r * Math.sin(lat * D), -r * Math.cos(lat * D) * Math.sin(lon * D));
 
@@ -571,7 +620,7 @@ function fitDistance() {
   const v = cam.fov * D / 2, h = Math.atan(Math.tan(v) * cam.aspect);
   return 1 / Math.sin(0.66 * Math.min(v, h));
 }
-function centreOnCity() { SAT.leave(); cam.position.copy(P(CFG.lat, CFG.lon, fitDistance())); ctl.update(); }
+function centreOnCity() { SAT.leave(); cam.position.copy(P(CFG.lat, CFG.lon, fitDistance()).applyQuaternion(world.quaternion)); ctl.update(); }
 
 // ---------------- Earth (+ separate 3D cloud layer when the build produced one)
 const TL = new THREE.TextureLoader();
@@ -641,7 +690,14 @@ if (CFG.layers) {
         uDem: { value: dem0 }, uTerr: { value: 0 }, uDemK: { value: CFG.dem ? CFG.dem.max / 6371000 : 0 },
         // animation: second frame of the pair, motion field, position within the step (unused by still pages)
         uGround2: { value: tex }, uAlpha2: { value: aT }, uHeight2: { value: hT }, uSoft2: { value: sT }, uLight2: { value: lT },
-        uFlow: { value: hT }, uF: { value: 0 }, uFlowK: { value: 0 } };
+        uFlow: { value: hT }, uF: { value: 0 }, uFlowK: { value: 0 },
+        // 48-hour playback: the day map and city lights on their own; uDyn 1 while the moment shown is not the picture's
+        uDayM: { value: tex }, uNightM: { value: tex }, uDyn: { value: 0 } };
+  if (CFG.daynight && !ANIM) {
+    const dT = TL.load($('dmap').src), nT = TL.load($('nmap').src);
+    for (const t of [dT, nT]) { t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping; t.anisotropy = r.capabilities.getMaxAnisotropy(); }
+    U.uDayM.value = dT; U.uNightM.value = nT;
+  }
   if (ANIM) {
     // frame i's maps; the newest frame is the page's main one. Kinds: g ground, a opacity, h height, s soft shape,
     // l soft light, m motion i -> i+1. Only frames near the current moment stay on the GPU.
@@ -702,13 +758,16 @@ vec3 SPH(vec2 t){float la=(t.y-.5)*3.1415927,th=(t.x-.5)*6.2831853;return vec3(c
           float he=dm.g/(6.2831853*cl), hn=dm.b/3.1415927;
           vec3 e=normalize(vec3(vP.z,0.,-vP.x)+1e-6),nn=cross(vP,e);vT=normalize(vP-he*e-hn*nn);}
         gl_Position=projectionMatrix*modelViewMatrix*vec4(vP*(1.+h),1.);}`,
-    fragmentShader: `${ANI}${TER}${CHK}uniform sampler2D uGround,uAlpha;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds;
+    fragmentShader: `${ANI}${TER}${CHK}uniform sampler2D uGround,uAlpha,uDayM,uNightM;uniform vec3 uSun;uniform float uExag,uZmax,uShadow,uClouds,uDyn;
       varying vec2 vUv;varying vec3 vP,vT;${UV}
       void main(){
 #ifdef ANIM
         vec3 g=mix(texture(uGround,vUv),texture(uGround2,vUv),uF).rgb;   // day/night ground: cross-fade
 #else
         vec3 g=texture2D(uGround,vUv).rgb;
+        if(uDyn>.5){                                       // day and night for another moment: build_globe.py's ground recipe
+          float c0=dot(vP,uSun),dw=smoothstep(-.12,.10,c0);vec3 dd=texture2D(uDayM,vUv).rgb;float nl=texture2D(uNightM,vUv).r;
+          g=pow(clamp((dd*.07+nl*vec3(1.,.78,.45)*1.3)*(1.-dw)+dd*(.55+.45*clamp(c0*4.,0.,1.))*dw,0.,1.),vec3(1./1.1));}
 #endif
         float cs=dot(vP,uSun);
         if(uTerr>0.){float rel=clamp(1.+2.*(dot(normalize(vT),uSun)-cs),.45,1.4);g*=mix(1.,rel,smoothstep(0.,.2,cs));}
@@ -1061,6 +1120,7 @@ function behindEarth(p, C = cam.position) {   // does the segment C -> p meet th
 }
 function starLocal(i, out) { return out.set(starPos[3 * i], starPos[3 * i + 1], starPos[3 * i + 2]); }   // in the star map
 function starPoint(i, out) { return starLocal(i, out).applyQuaternion(sky.quaternion); }                  // Earth-fixed
+function starScene(i, out) { return starPoint(i, out).applyQuaternion(world.quaternion); }                 // on a screen (the Earth may be turned)
 function toScreen(p) {             // -> [x, y] in CSS px, or null if behind the camera
   sv.copy(p).project(cam); if (sv.z > 1) return null;
   return [(sv.x + 1) / 2 * innerWidth, (1 - sv.y) / 2 * innerHeight];
@@ -1068,7 +1128,7 @@ function toScreen(p) {             // -> [x, y] in CSS px, or null if behind the
 function findStar(x, y, radius) {  // index of the best visible star near (x, y), or -1
   let best = -1, bestScore = 1e9;
   for (let i = 0, n = SKY.stars.length; i < n; i++) {
-    const q = toScreen(starPoint(i, pv)); if (!q) continue;
+    const q = toScreen(starScene(i, pv)); if (!q) continue;
     const d = Math.hypot(q[0] - x, q[1] - y); if (d > radius || behindEarth(pv)) continue;
     const far = pv.dot(cam.position) < 0 ? 6 : 0;               // far side of the shell: only if nothing nearer
     const score = d - (6 - SKY.stars[i][2]) * 1.6 + far;        // brighter stars win ties
@@ -1096,7 +1156,7 @@ function pickStar() {
   const best = findStar(px, py, 16);
   if (best < 0) return hideTip();
   fillLabel(tip, best); placeLabel(tip, px, py); tip.hidden = false;
-  ring.position.copy(starPoint(best, pv)); ring.lookAt(cam.position); ring.visible = true;
+  ring.position.copy(starScene(best, pv)); ring.lookAt(cam.position); ring.visible = true;
 }
 
 // touch: timed labels that stay on their stars, several at once
@@ -1121,7 +1181,7 @@ function updateTapLabels() {
       L.el.remove(); sc.remove(L.rg); L.rg.material.dispose(); tapLabels.splice(k, 1); continue;
     }
     const a = age < TAP_HOLD ? 1 : 1 - (age - TAP_HOLD) / TAP_FADE;
-    starPoint(L.i, pv); L.rg.position.copy(pv); L.rg.lookAt(cam.position); L.rg.material.opacity = a;
+    starScene(L.i, pv); L.rg.position.copy(pv); L.rg.lookAt(cam.position); L.rg.material.opacity = a;
     const q = toScreen(pv), hidden = !q || behindEarth(pv);
     L.el.style.opacity = hidden ? 0 : a;
     if (q) placeLabel(L.el, q[0], q[1]);
@@ -1164,35 +1224,67 @@ $('go').onclick = () => { centreOnCity(); ctl.autoRotate = false; sp.textContent
 
 const rs = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); };
 addEventListener('resize', rs); rs(); centreOnCity();
-// ---------------- animation timeline (pages made with --animate): plays the satellite times in a loop
-const AN = { playing: true, ms: 0, hold: 0, spd: 1, t0: 0, t1: 0, rate: 0, cap: '' };
-if (ANIM) {
-  const fT = CFG.frames.map(f => Date.parse(f.iso)); AN.t0 = AN.ms = fT[0]; AN.t1 = fT[fT.length - 1];
-  const gaps = fT.slice(1).map((t, i) => t - fT[i]).sort((a, b) => a - b);
-  AN.rate = gaps[gaps.length >> 1] / 1.5;                // a typical satellite step every 1.5 s at 1x
+// ---------------- timeline. Animations (pages made with --animate): plays the satellite times in a loop.
+// Still pages with cloud layers: the next 48 hours from the picture's moment, at 1x-48x real time. The Earth turns (seen
+// from space, the stars hold still and the Earth spins under them), the sun moves (day, night and city lights follow it)
+// and the satellites fly their orbits. The clouds stay as photographed: there are no later pictures of them.
+const TL48 = !!(CFG.time48 && CFG.daynight && U && !ANIM);
+const AN = { playing: !TL48, ms: 0, hold: 0, spd: 1, t0: 0, t1: 0, rate: 0, cap: '', th: 0 };
+// subsolar point (degrees) by the usual low-precision formulas; used for its change from the picture's moment
+function subsolar(ms) {
+  const d = (ms - Date.UTC(2000, 0, 1, 12)) / 864e5, g = (357.529 + .98560028 * d) * D, q = 280.459 + .98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + .02 * Math.sin(2 * g)) * D, e = (23.439 - 3.6e-7 * d) * D;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)) / D, dec = Math.asin(Math.sin(e) * Math.sin(L)) / D;
+  return [dec, ra - (280.46061837 + 360.98564736629 * d)];
+}
+function timeSet(ms) {                                   // still page: show the moment ms
+  const T0 = when.getTime(), s0 = subsolar(T0), s1 = subsolar(ms);
+  U.uSun.value.copy(P(CFG.sun[0] + s1[0] - s0[0], CFG.sun[1] + s1[1] - s0[1], 1)).normalize();
+  U.uDyn.value = ms === T0 ? 0 : 1;
+  const th = (ms - T0) / 864e5 * 360.98564736629 * D;    // sidereal turn since the picture
+  sky.rotation.y = -th; zen.rotation.y = th;             // the sky keeps still; the zenith line stays on the city
+  world.rotation.y += th - AN.th; AN.th = th;            // the Earth turns (added, so VR turning and spin still work)
+}
+if (ANIM || TL48) {
+  let fT = null;
+  if (ANIM) {
+    fT = CFG.frames.map(f => Date.parse(f.iso)); AN.t0 = AN.ms = fT[0]; AN.t1 = fT[fT.length - 1];
+    const gaps = fT.slice(1).map((t, i) => t - fT[i]).sort((a, b) => a - b);
+    AN.rate = gaps[gaps.length >> 1] / 1.5;              // a typical satellite step every 1.5 s at 1x
+  } else {
+    AN.t0 = AN.ms = when.getTime(); AN.t1 = AN.t0 + 48 * 3600e3; AN.rate = 1000;   // 1x: real time
+    $('spd').innerHTML = [1, 2, 4, 8, 16, 32, 48].map(v => `<option value="${v}"${v === 1 ? ' selected' : ''}>${v}×</option>`).join('');
+    $('spd').title = 'Speed, times real time (48× shows a day in half an hour)';
+    $('tl').setAttribute('aria-label', 'Time, the 48 hours after the picture'); $('anim').classList.add('t48');
+    $('anim').insertAdjacentHTML('afterbegin', '<span id="tname" title="Clouds stay as photographed; the Earth, sun, stars and satellites move">Next 48 h</span>');
+  }
   const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: CFG.tz || 'UTC', day: 'numeric', month: 'short', year: 'numeric',
     hour: 'numeric', minute: '2-digit', hour12: true, timeZoneName: 'short' });
   const parts = ms => Object.fromEntries(fmt.formatToParts(new Date(ms)).map(x => [x.type, x.value]));
-  AN.label = ms => { const q = parts(ms); return `${q.hour}:${q.minute} ${(q.dayPeriod || '').toUpperCase()}`; };
-  const title = ms => { const q = parts(ms); return `${CFG.label} · ${q.day} ${q.month} ${q.year}, ${AN.label(ms)} ${q.timeZoneName}`; };
-  const tl = $('tl'), lab = $('tlab'), play = $('play'), h1 = document.querySelector('#cap h1');
+  const clock = ms => { const q = parts(ms); return `${q.hour}:${q.minute} ${(q.dayPeriod || '').toUpperCase()}`; };
+  AN.label = TL48 ? ms => { const m = Math.round((ms - AN.t0) / 6e4); return `+${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`; } : clock;
+  const title = ms => { const q = parts(ms); return `${CFG.label} · ${q.day} ${q.month} ${q.year}, ${clock(ms)} ${q.timeZoneName}`; };
+  const tl = $('tl'), lab = $('tlab'), play = $('play'), h1 = document.querySelector('#cap h1'), h1Built = h1.textContent;
   AN.show = () => {
     tl.value = Math.round((AN.ms - AN.t0) / (AN.t1 - AN.t0) * 1000);
-    const c = title(AN.ms); if (c !== AN.cap) { AN.cap = c; h1.textContent = c; lab.textContent = AN.label(AN.ms); }
+    const c = TL48 && AN.ms === AN.t0 ? h1Built : title(AN.ms); if (c !== AN.cap) { AN.cap = c; h1.textContent = c; }
+    lab.textContent = AN.label(AN.ms);
     play.textContent = AN.playing ? '❚❚' : '▶';
   };
-  AN.set = ms => { AN.ms = Math.min(AN.t1, Math.max(AN.t0, ms)); animSet(AN.ms); AN.show(); };
-  AN.toggle = () => { AN.playing = !AN.playing; if (AN.playing && AN.ms >= AN.t1) AN.set(AN.t0); AN.hold = 0; AN.show(); };
+  AN.set = ms => { AN.ms = Math.min(AN.t1, Math.max(AN.t0, ms)); if (ANIM) animSet(AN.ms); else timeSet(AN.ms); AN.show(); };
+  AN.toggle = () => { AN.playing = !AN.playing; if (AN.playing && AN.ms >= AN.t1) AN.set(AN.t0); AN.hold = 0; AN.show(); if (panel.visible) drawPanel(); };
   AN.scrub = frac => { AN.playing = false; AN.hold = 0; AN.set(AN.t0 + frac * (AN.t1 - AN.t0)); };
-  AN.tick = dt => {                                      // pause 1.2 s on the last frame, then start over
+  AN.speed = v => { AN.spd = v; $('spd').value = String(v); };
+  AN.tick = dt => {                                      // animation: pause 1.2 s on the last frame, then start over; 48 h: stop at the end
     if (!AN.playing) return;
     if (AN.hold > 0) { if ((AN.hold -= dt) <= 0) AN.set(AN.t0); return; }
-    let m = AN.ms + dt * AN.rate * AN.spd; if (m >= AN.t1) { m = AN.t1; AN.hold = 1.2; }
+    let m = AN.ms + dt * AN.rate * AN.spd;
+    if (m >= AN.t1) { m = AN.t1; if (ANIM) AN.hold = 1.2; else { AN.playing = false; if (panel.visible) drawPanel(); } }
     AN.set(m);
   };
   play.onclick = AN.toggle;
   tl.addEventListener('input', () => AN.scrub(tl.value / 1000));
-  $('spd').onchange = e => { AN.spd = +e.target.value; };
+  $('spd').onchange = e => { AN.spd = +e.target.value; if (panel.visible) drawPanel(); };
   addEventListener('keydown', e => {
     if (e.code === 'Space' && !/INPUT|SELECT|BUTTON|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); AN.toggle(); }
   });
@@ -1233,7 +1325,7 @@ vrBtn.onclick = () => {
 };
 
 // in-world control panel (a canvas texture on a plane)
-const PW = 1024, PH = ANIM ? 718 : 606, pcv = document.createElement('canvas'); pcv.width = PW; pcv.height = PH;
+const TIMED = ANIM || TL48, PW = 1024, PH = TIMED ? 718 : 606, pcv = document.createElement('canvas'); pcv.width = PW; pcv.height = PH;
 const ptex = new THREE.CanvasTexture(pcv); ptex.colorSpace = THREE.SRGBColorSpace;
 const panel = new THREE.Mesh(new THREE.PlaneGeometry(.5, .5 * PH / PW), new THREE.MeshBasicMaterial({ map: ptex, alphaTest: .5 }));
 panel.visible = false; sc.add(panel);
@@ -1263,7 +1355,8 @@ const BTN = [
 BTN.find(b => b.text === 'Benchmark').label = () => BENCH.run ? 'Stop' : BENCH.shown ? 'Close' : 'Benchmark';
 BTN.find(b => b.text.startsWith('Face ')).label = () => SAT.riding ? 'Leave' : 'Face ' + CFG.label;
 if (CFG.sats && CFG.sats.length) {                 // Satellites button: the second row becomes six wide (the stylized page has a free cell in the first row)
-  const sb = { text: 'Satellites', on: () => SAT.on, act: () => flip('oSat', 'change'), dis: null };
+  const sb = { text: 'Satellites', label: () => SAT.riding ? 'Info card' : 'Satellites', on: () => SAT.riding ? SAT.cardOn() : SAT.on,
+    act: () => { if (!SAT.riding) flip('oSat', 'change'); else if (SAT.cardOn()) SAT.hideCard(); else SAT.showCard(SAT.riding); }, dis: null };
   if (CFG.stylized) Object.assign(sb, cell5(4, 0));
   else { ['Terrain', 'Stars', 'Constellations', 'Lat/lon grid', 'City pin'].forEach((t, i) => Object.assign(BTN.find(b => b.text === t), cell6(i, 1))); Object.assign(sb, cell6(5, 1)); }
   BTN.push(sb);
@@ -1277,6 +1370,8 @@ if (CFG.stylized) {                                // stylized page: High / Low 
 }
 BTN.push({ text: 'Exit VR', act: () => XR.session && XR.session.end(), x: PW - 230, y: 22, w: 206, h: 72 });
 if (ANIM) BTN.push({ text: 'Play', label: () => AN.playing ? 'Pause' : 'Play', on: () => AN.playing, act: () => AN.toggle(), ...cell(0, 4) });
+if (TL48) BTN.push({ text: 'Play', label: () => AN.playing ? 'Pause' : 'Play 48 h', on: () => AN.playing, act: () => AN.toggle(), x: 24, y: 598, w: 112, h: 96 },
+  { text: 'Speed', label: () => AN.spd + '×', act: () => { const v = [1, 2, 4, 8, 16, 32, 48]; AN.speed(v[(v.indexOf(AN.spd) + 1) % v.length]); }, x: 148, y: 598, w: 104, h: 96 });
 // Height × slider (row 3): drag along the track with a pinch or trigger; drives the page's own slider
 const SL = { x: 24, y: 374, w: PW - 48, h: 96, x0: 310, x1: PW - 60, min: 1, max: 60,
   dis: () => !CFG.layers || $('oExag').disabled, get: () => +$('oExag').value };
@@ -1295,7 +1390,7 @@ function drawPanel() {
   g.fillStyle = '#fff'; g.font = '600 38px system-ui,sans-serif'; g.textBaseline = 'middle';
   g.fillText(document.querySelector('#cap h1').textContent, 28, 58, PW - 290);
   g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif';
-  g.fillText(SAT.riding ? `Riding ${SAT.riding.c.name}  ·  Leave, or pinch twice in empty space, to go back` : SAT.on ? 'Pinch or trigger and move: turn  ·  both hands: resize  ·  pinch a satellite twice: go there'
+  g.fillText(SAT.riding ? `Riding ${SAT.riding.c.name}  ·  pinch the card to close it  ·  Leave, or pinch twice in empty space, to go back` : SAT.on ? 'Pinch or trigger and move: turn  ·  both hands: resize  ·  pinch a satellite: select, twice: go there'
     : 'Pinch or trigger and move: turn  ·  both hands: resize  ·  quick pinch on a star: its name', 28, 120, PW - 56);
   g.textAlign = 'center';
   for (const b of BTN) {
@@ -1455,13 +1550,13 @@ $('bench').addEventListener('click', runBench);
 $('oFps').checked = new URLSearchParams(location.search).get('fps') === '1';
 $('oFps').addEventListener('change', fpsSync); fpsSync();
 // time row (animations): its own small texture, so playback updates ~0.3 MB 5x a second instead of the whole panel
-const TX0 = 262, TY0 = (ANIM ? 598 : 0) - 6, TW = PW - TX0 - 8, THh = 112;
+const TX0 = 262, TY0 = (TIMED ? 598 : 0) - 6, TW = PW - TX0 - 8, THh = 112;
 const tcv = document.createElement('canvas'); tcv.width = TW; tcv.height = THh;
 const ttex = new THREE.CanvasTexture(tcv); ttex.colorSpace = THREE.SRGBColorSpace;
 const timeMesh = new THREE.Mesh(new THREE.PlaneGeometry(.5 * TW / PW, .5 * THh / PW), new THREE.MeshBasicMaterial({ map: ttex, transparent: true, depthWrite: false }));
-timeMesh.position.set(((TX0 + TW / 2) / PW - .5) * .5, (.5 - (TY0 + THh / 2) / PH) * .5 * PH / PW, .001); timeMesh.visible = ANIM; panel.add(timeMesh);
+timeMesh.position.set(((TX0 + TW / 2) / PW - .5) * .5, (.5 - (TY0 + THh / 2) / PH) * .5 * PH / PW, .001); timeMesh.visible = TIMED; panel.add(timeMesh);
 function drawTime() {
-  if (!ANIM) return;
+  if (!TIMED) return;
   const g = tcv.getContext('2d'); g.clearRect(0, 0, TW, THh); g.save(); g.translate(-TX0, -TY0); g.textBaseline = 'middle'; g.textAlign = 'center';
   const t = (AN.ms - AN.t0) / (AN.t1 - AN.t0), cy = TS.y + TS.h / 2 + 12, kx = TS.x0 + (TS.x1 - TS.x0) * t;
   g.lineCap = 'round'; g.lineWidth = 14;
@@ -1486,7 +1581,7 @@ function panelHit(o, d) {          // -> { b: button or null, dist } when the ra
   if (!panel.visible) return null;
   rc.set(o, d); const h = rc.intersectObject(panel, false)[0]; if (!h) return null;   // the panel itself, not its overlays
   const x = h.uv.x * PW, y = (1 - h.uv.y) * PH;
-  return { b: [...BTN, SL, ...(ANIM ? [TS] : [])].find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance, x, y };
+  return { b: [...BTN, SL, ...(TIMED ? [TS] : [])].find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance, x, y };
 }
 function rayOf(pose, o, d) {
   const p = pose.transform.position, q = pose.transform.orientation;
@@ -1568,9 +1663,10 @@ function onSelStart(e) {
   if (src.targetRayMode === 'transient-pointer') XR.handRays = false;    // look-and-pinch device
   if (!rp) return;
   const o = V(), d = V(); rayOf(rp, o, d);
+  if (SAT.cardHit(o, d)) { XR.drags.set(src, { ui: true }); return; }   // the satellite card: a pinch on it closes it
   const ph = panelHit(o, d);
   if (ph) {                                    // on the panel: press a button, never turn the globe
-    if (ph.b === SL || (ANIM && ph.b === TS)) { if (!ph.b.dis()) { sliderTo(ph.x, ph.b); XR.drags.set(src, { ui: true, slider: ph.b }); return; } }
+    if (ph.b === SL || (TIMED && ph.b === TS)) { if (!ph.b.dis()) { sliderTo(ph.x, ph.b); XR.drags.set(src, { ui: true, slider: ph.b }); return; } }
     else if (ph.b && !(ph.b.dis && ph.b.dis())) { ph.b.act(); drawPanel(); showHover(ph.b); }
     XR.drags.set(src, { ui: true }); return;
   }
@@ -1694,7 +1790,7 @@ function xrFrame(frame, dt) {
   }
   if (hov !== XR.hover) { XR.hover = hov; showHover(hov); }
   // grabs: one hand turns the globe as if holding its surface; two hands resize it
-  if (ANIM && AN.playing && performance.now() - (XR.drawn || 0) > 200) { XR.drawn = performance.now(); drawTime(); }   // time display
+  if (TIMED && AN.playing && performance.now() - (XR.drawn || 0) > 200) { XR.drawn = performance.now(); drawTime(); }   // time display
   for (const [src, g] of XR.drags) if (g.slider) {     // dragging the Height × or time slider
     const rp = frame.getPose(src.targetRaySpace, ref);
     if (rp) { rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph) sliderTo(ph.x, g.slider); }
@@ -1725,19 +1821,24 @@ function xrFrame(frame, dt) {
     const a = age < 5000 ? 1 : 1 - (age - 5000) / 1000; pk.sp.material.opacity = a; pk.rg.material.opacity = a; pk.rg.lookAt(eye);
   }
 }
-// ---------------- Satellites: where they were at the time of the picture, and their paths, from orbital elements (SGP4).
+// ---------------- Satellites: where they were at the moment shown, and their paths, from orbital elements (SGP4).
 // Element sets come from satellites.py at build time (CFG.sats). Positions are Earth-fixed like everything on the globe;
 // heights are true to scale (Earth radius 6,371 km = 1), the models are drawn far larger than life so they can be seen.
-// Double-click / double-tap / pinch twice on a satellite: the globe is turned and moved so that you sit just behind it,
-// level, flying forward. "Leave" (button, Esc, or two pinches in empty space) brings the normal view back.
+// The list: the weather satellites whose pictures make the clouds (GOES-East/West, Himawari, the two Meteosats), Terra and
+// Suomi NPP (the day map and the city lights), and for interest the ISS, Landsat and Sentinel-2. A geostationary satellite
+// without elements is drawn at its station on the equator, without a path.
+// Click / tap / pinch a satellite: select it (its path is drawn thick). Double-click / double-tap / pinch twice: go there:
+// the globe is turned and moved so that you sit just behind it, level, flying forward, and a card says what it is.
+// The card closes with its × (in VR: pinch the card). "Leave" (button, Esc, or two pinches in empty space) goes back.
 const satG = new THREE.Group(); satG.visible = false; world.add(satG);
 if (CFG.sats && CFG.sats.length && window.satellite) {
-  const SJ = window.satellite, NP = 120, RIDE = .006, RIDE_XR = .01, XR_S = 120;   // ride: model size (globe radii); VR: Earth radius in metres
+  const SJ = window.satellite, NP = 120, RIDE = .006, RIDE_XR = .01, XR_S = 120, GEO_R = 1 + 35786 / 6371;
   const satSun = new THREE.DirectionalLight(0xffffff, 3.4); sc.add(satSun, new THREE.AmbientLight(0x9fb2d6, 1.5));
   const geoPos = (rec, ms, out) => {
     const d = new Date(ms), pv = SJ.propagate(rec, d); if (!pv || !pv.position) return null;
     const g = SJ.eciToGeodetic(pv.position, SJ.gstime(d)); return out.copy(P(g.latitude / D, g.longitude / D, 1 + g.height / 6371));
   };
+  const satPos = (s, ms, out) => s.rec ? geoPos(s.rec, ms, out) : out.copy(s.fixed);
   // simple models, about 1 unit across. Axes: +X the way it flies, +Y away from the Earth, +Z to its right
   const mat = c => new THREE.MeshLambertMaterial({ color: c }), at = (m, x, y, z) => { m.position.set(x, y, z); return m; };
   const box = (w, h, d, c) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c));
@@ -1759,25 +1860,81 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
       for (const z of [-.46, -.33, .33, .46]) for (const x of [-.19, .19]) g.add(at(box(.3, .008, .1, 0xb07a2e), x, 0, z));   // eight solar wings
       for (const z of [-.15, .15]) g.add(at(box(.16, .006, .1, WHITE), -.11, .01, z));                 // radiators
       return g; },
+    goes: () => group(box(.34, .32, .34, WHITE),                                     // GOES-R series: box bus
+      at(box(.2, .14, .2, GREY), .05, -.23, 0), at(box(.12, .1, .1, DARK), -.1, -.21, .08),           // ABI imager; GLM lightning mapper
+      at(cyl(.012, .34, GREY, 'z'), 0, 0, -.34), at(box(.42, .015, .9, CELL), 0, 0, -.96),            // one large solar wing
+      at(cyl(.007, .7, GREY), -.12, .5, .1), at(box(.1, .08, .08, GOLD), .1, .2, .1)),                 // magnetometer boom; sun-pointing platform
+    himawari: () => group(box(.34, .34, .34, GOLD),
+      at(box(.16, .16, .18, WHITE), 0, -.25, 0), at(cyl(.05, .04, DARK), 0, -.35, 0),                 // AHI imager
+      at(cyl(.012, .3, GREY, 'z'), 0, 0, .32), at(box(.34, .015, .8, CELL), 0, 0, .86),                // one solar wing
+      at(cyl(.09, .02, WHITE), .1, .2, -.08)),                                                         // antenna dish
+    msg: () => group(cyl(.32, .48, CELL, 'z'),                                       // Meteosat Second Generation: a spinning drum of solar cells
+      at(cyl(.325, .06, GOLD, 'z'), 0, 0, .26), at(cyl(.325, .06, GOLD, 'z'), 0, 0, -.26),            // its spin axis is parallel to the Earth's
+      at(cyl(.12, .16, GREY, 'z'), 0, 0, .38), at(cyl(.05, .14, WHITE, 'z'), 0, 0, -.36),
+      at(box(.12, .14, .06, DARK), 0, -.3, 0)),                                                        // SEVIRI's window
+    terra: () => group(box(.62, .26, .28, GOLD),
+      at(box(.14, .12, .14, WHITE), .15, -.19, 0), at(box(.12, .1, .12, GREY), -.1, -.18, .05),       // MODIS; ASTER and MISR
+      at(cyl(.012, .25, GREY, 'z'), -.15, 0, -.26), at(box(.5, .015, .8, CELL), -.15, 0, -.78)),       // one solar wing
+    npp: () => group(box(.42, .3, .3, GOLD),
+      at(box(.16, .14, .16, WHITE), .06, -.22, 0), at(cyl(.04, .05, DARK), .06, -.31, 0),             // VIIRS
+      at(cyl(.012, .25, GREY, 'z'), 0, 0, -.27), at(box(.36, .015, .7, CELL), 0, 0, -.72)),
   };
   const mkLine = (n, col, op) => { const l = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)),
     new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthWrite: false })); l.frustumCulled = false; satG.add(l); return l; };
   for (const c of CFG.sats) {
-    let rec = null; try { rec = SJ.twoline2satrec(c.l1, c.l2); } catch (e) {}
-    if (!rec || !rec.no || !MODEL[c.kind]) continue;
+    let rec = null; if (c.l1) try { rec = SJ.twoline2satrec(c.l1, c.l2); } catch (e) {}
+    if (rec && !rec.no) rec = null;
+    if ((!rec && c.slot == null) || !MODEL[c.kind]) continue;
     const model = MODEL[c.kind](); satG.add(model);
     const lab = label(c.name, V(), { size: .04, color: c.color, group: satG, fade: false, bold: true }); lab.center.set(.5, 0); lab.userData.asp = lab.scale.x / lab.scale.y;
-    SAT.list.push({ c, rec, model, lab, past: mkLine(NP, c.color, .32), next: mkLine(NP, c.color, .95), nadir: mkLine(2, c.color, .5), p: V(), size: .03, tTrack: -1e18,
-      period: 2 * Math.PI / rec.no * 60000, X: V(), Y: V(), Z: V() });
+    const s = { c, rec, fixed: rec ? null : P(0, c.slot, GEO_R), model, lab, past: mkLine(NP, c.color, .32), next: mkLine(NP, c.color, .95), nadir: mkLine(2, c.color, .5), p: V(), size: .03, tTrack: -1e18,
+      period: rec ? 2 * Math.PI / rec.no * 60000 : 86164e3, X: V(), Y: V(), Z: V() };
+    if (!rec) s.past.visible = s.next.visible = false;
+    SAT.list.push(s);
   }
+  // thick paths for the selected satellite: ribbons a fixed number of pixels wide, whatever the distance
+  const ribMat = (w, op) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+    uniforms: { uRes: { value: new THREE.Vector2(1, 1) }, uW: { value: w }, uNear: { value: .01 }, uC: { value: new THREE.Color() }, uO: { value: op } },
+    // each point knows its neighbours; a point behind the eye (riding: the path passes the camera) is pulled along its
+    // segment to just in front of it, and a point with both neighbours behind is dropped
+    vertexShader: `attribute vec3 aNext,aPrev;attribute float aSide;uniform vec2 uRes;uniform float uW,uNear;
+      vec2 scr(vec4 v){vec4 c=projectionMatrix*v;return c.xy/c.w*uRes;}
+      void main(){vec4 A=modelViewMatrix*vec4(position,1.),N=modelViewMatrix*vec4(aNext,1.),Q=modelViewMatrix*vec4(aPrev,1.);float zn=-uNear*1.5;
+        bool nOk=N.z<zn,qOk=Q.z<zn;
+        if(A.z>=zn){if(nOk)A=mix(A,N,(zn-A.z)/(N.z-A.z));else if(qOk)A=mix(A,Q,(zn-A.z)/(Q.z-A.z));else{gl_Position=vec4(0.,0.,-2.,1.);return;}}
+        vec2 a=scr(A),d=nOk?scr(N)-a:vec2(0.);if(length(d)<1e-3&&qOk)d=a-scr(Q);float l=length(d);d=l>1e-6?d/l:vec2(1.,0.);
+        vec4 c=projectionMatrix*A;c.xy+=vec2(-d.y,d.x)*aSide*uW/uRes*c.w;gl_Position=c;}`,
+    fragmentShader: 'uniform vec3 uC;uniform float uO;void main(){gl_FragColor=vec4(uC,uO);}' });
+  const mkRibbon = (w, op) => {
+    const g = new THREE.BufferGeometry(), idx = [];
+    for (let i = 0; i < NP - 1; i++) idx.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(NP * 6), 3)); g.setAttribute('aNext', new THREE.BufferAttribute(new Float32Array(NP * 6), 3));
+    g.setAttribute('aPrev', new THREE.BufferAttribute(new Float32Array(NP * 6), 3));
+    g.setAttribute('aSide', new THREE.BufferAttribute(new Float32Array(NP * 2), 1)); g.setIndex(idx);
+    const m = new THREE.Mesh(g, ribMat(w, op)); m.frustumCulled = false; m.visible = false; m.renderOrder = 3; satG.add(m); return m;
+  };
+  const ribNext = mkRibbon(5, .95), ribPast = mkRibbon(3, .45), resV = new THREE.Vector2();
+  const fillRibbon = (rb, line) => {
+    const a = line.geometry.attributes.position.array, G = rb.geometry.attributes, p = G.position.array, q = G.aNext.array, w = G.aPrev.array, sd = G.aSide.array;
+    for (let i = 0; i < NP; i++) { const j = Math.min(NP - 1, i + 1), h = Math.max(0, i - 1);
+      for (let k = 0; k < 2; k++) { const o = (2 * i + k) * 3;
+        for (let c = 0; c < 3; c++) { p[o + c] = a[3 * i + c]; q[o + c] = a[3 * j + c]; w[o + c] = a[3 * h + c]; }
+        sd[2 * i + k] = k ? -1 : 1; } }
+    G.position.needsUpdate = G.aNext.needsUpdate = G.aPrev.needsUpdate = G.aSide.needsUpdate = true;
+  };
+  SAT.select = s => {
+    SAT.sel = s || null; ribNext.visible = ribPast.visible = !!(s && s.rec);
+    for (const o of SAT.list) o.lab.material.opacity = !s || o === s ? 1 : .55;
+    if (s && s.rec) { for (const rb of [ribNext, ribPast]) rb.material.uniforms.uC.value.set(s.c.color); fillRibbon(ribNext, s.next); fillRibbon(ribPast, s.past); }
+  };
   const eL = V(), t1 = V(), t2 = V(), m4 = new THREE.Matrix4(), qB = new THREE.Quaternion(), qW = new THREE.Quaternion();
   const qT = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, -1), V(0, 1, 0), V(1, 0, 0)));
-  SAT.now = () => ANIM ? AN.ms : when.getTime();
+  SAT.now = () => (ANIM || TL48) ? AN.ms : when.getTime();
   SAT.frame = () => {
     if (!SAT.on) return;
     const ms = SAT.now(), xr = !!XR.session, s0 = SAT.riding;
     if (s0) {                                  // riding: turn and move the globe so the satellite sits at the anchor, level, flying forward
-      geoPos(s0.rec, ms, s0.p); basis(s0, ms);
+      satPos(s0, ms, s0.p); basis(s0, ms);
       qB.setFromRotationMatrix(m4.makeBasis(s0.X, s0.Y, s0.Z)).invert();
       holder.quaternion.copy(SAT.yaw).multiply(qT).multiply(qB).multiply(qW.copy(world.quaternion).invert());
       const S = xr ? XR_S : 1; holder.scale.setScalar(S);
@@ -1786,25 +1943,40 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     holder.updateMatrixWorld(true);
     (xr ? r.xr.getCamera() : cam).getWorldPosition(eL); world.worldToLocal(eL);
     if (U) satSun.position.copy(U.uSun.value).transformDirection(world.matrixWorld).multiplyScalar(50); else satSun.position.set(30, 20, 30);
+    let rebuilt = 0;
     for (const s of SAT.list) {
-      const ok = !!geoPos(s.rec, ms, s.p); s.model.visible = s.lab.visible = s.past.visible = s.next.visible = s.nadir.visible = ok; if (!ok) continue;
+      const ok = !!satPos(s, ms, s.p); s.model.visible = s.lab.visible = s.nadir.visible = ok; s.past.visible = s.next.visible = ok && !!s.rec; if (!ok) continue;
       basis(s, ms); const dist = eL.distanceTo(s.p);
       s.size = s === s0 ? (xr ? RIDE_XR : RIDE) : Math.min(.13, Math.max(.012, dist * .04));
       s.model.position.copy(s.p); s.model.quaternion.setFromRotationMatrix(m4.makeBasis(s.X, s.Y, s.Z)); s.model.scale.setScalar(s.size);
       const lh = s === s0 ? s.size * .13 : Math.max(.016, dist * .02);
       s.lab.position.copy(s.p).addScaledVector(s.Y, s.size * .6); s.lab.scale.set(lh * s.lab.userData.asp, lh, 1);
       const na = s.nadir.geometry.attributes.position; na.setXYZ(0, s.p.x, s.p.y, s.p.z); t1.copy(s.Y).multiplyScalar(1.001); na.setXYZ(1, t1.x, t1.y, t1.z); na.needsUpdate = true;
-      if (Math.abs(ms - s.tTrack) > 15000) {   // the path: one orbit behind (faint) and one ahead (bright), over the turning Earth
-        s.tTrack = ms; const a = s.past.geometry.attributes.position, b = s.next.geometry.attributes.position;
+      // the path: one orbit behind (faint) and one ahead (bright), over the turning Earth; redrawn when the satellite has moved
+      // about one step of it (a few per frame at most, so fast playback stays smooth)
+      const stale = Math.abs(ms - s.tTrack), first = s.tTrack < -1e17;
+      if (s.rec && stale > Math.max(15000, s.period / NP) && (first || rebuilt < 3 || s === SAT.sel)) {
+        rebuilt++; s.tTrack = ms; const a = s.past.geometry.attributes.position, b = s.next.geometry.attributes.position;
         for (let i = 0; i < NP; i++) { const f = i / (NP - 1);
           if (geoPos(s.rec, ms - s.period * (1 - f), t1)) a.setXYZ(i, t1.x, t1.y, t1.z);
           if (geoPos(s.rec, ms + s.period * f, t2)) b.setXYZ(i, t2.x, t2.y, t2.z); }
         a.needsUpdate = b.needsUpdate = true;
+        if (s === SAT.sel) { fillRibbon(ribNext, s.next); fillRibbon(ribPast, s.past); }
       }
     }
+    if (SAT.sel && ribNext.visible) {          // ribbon widths are in pixels of the view (each eye's, in VR)
+      const vp = xr && r.xr.getCamera().cameras && r.xr.getCamera().cameras[0] && r.xr.getCamera().cameras[0].viewport;
+      if (vp) resV.set(vp.z, vp.w); else r.getDrawingBufferSize(resV);
+      const k = xr ? 1 : r.getPixelRatio();
+      const near = xr ? r.xr.getCamera().near || .1 : cam.near;
+      for (const [rb, w] of [[ribNext, 5], [ribPast, 3]]) { const u = rb.material.uniforms; u.uRes.value.copy(resV); u.uW.value = w * k; u.uNear.value = near; }
+    }
+    if (SAT.card.s && performance.now() - SAT.card.t > 500) { SAT.card.t = performance.now(); cardLive(); }
   };
   function basis(s, ms) {                      // X the way it flies, Y away from the Earth, Z to its right
-    s.Y.copy(s.p).normalize(); if (!geoPos(s.rec, ms + 2000, t1)) t1.copy(s.p).add(s.X);
+    s.Y.copy(s.p).normalize();
+    if (!s.rec) t1.copy(P(0, s.c.slot + .05, GEO_R));           // at its station: flying east with the Earth
+    else if (!geoPos(s.rec, ms + 2000, t1)) t1.copy(s.p).add(s.X);
     s.X.copy(t1).sub(s.p); s.X.addScaledVector(s.Y, -s.X.dot(s.Y)).normalize(); s.Z.crossVectors(s.X, s.Y);
   }
   // the satellite a ray (scene coordinates) points at, if any; ones behind the Earth don't count
@@ -1818,14 +1990,61 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
       if (miss < bs) { bs = miss; best = s; } }
     return best;
   };
+  // ---- the card: what the satellite is, what it gives this globe, and its orbit. An HTML card on a screen; in VR a panel
+  // beside you that closes when you pinch it (or pull the trigger on it)
+  const fmtD = iso => new Date(iso).toLocaleString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' UTC';
+  const lonTxt = l => `${Math.abs(l).toFixed(1)}°${l >= 0 ? 'E' : 'W'}`;
+  const orbitTxt = s => s.rec ? `Orbit from the element set of ${fmtD(s.c.epoch)} (${s.c.src})` : `Drawn at its station, ${lonTxt(s.c.slot)} on the equator (no orbital elements were found for this date)`;
+  const liveTxt = s => { const hkm = (s.p.length() - 1) * 6371, g = Math.atan2(-s.p.z, s.p.x) / D, la = Math.asin(s.p.y / s.p.length()) / D;
+    return `Now ${Math.round(hkm).toLocaleString('en-US')} km up, over ${Math.abs(la).toFixed(1)}°${la >= 0 ? 'N' : 'S'} ${lonTxt(g)}`; };
+  const card = $('satcard'), ccv = document.createElement('canvas'); ccv.width = 1024; ccv.height = 600;
+  const ctex = new THREE.CanvasTexture(ccv); ctex.colorSpace = THREE.SRGBColorSpace;
+  const cardMesh = new THREE.Mesh(new THREE.PlaneGeometry(.44, .44 * 600 / 1024), new THREE.MeshBasicMaterial({ map: ctex, transparent: true, depthTest: false, side: THREE.DoubleSide }));
+  cardMesh.visible = false; cardMesh.renderOrder = 21; sc.add(cardMesh); SAT.cardMesh = cardMesh;
+  SAT.card = { s: null, t: 0 };
+  const wrap = (g, text, x, y, w, lh, maxLines) => { const words = text.split(' '); let line = '', n = 0;
+    for (const wd of words) { const tst = line ? line + ' ' + wd : wd; if (g.measureText(tst).width > w && line) { g.fillText(line, x, y + n * lh); line = wd; if (++n >= maxLines) return n; } else line = tst; }
+    if (line) g.fillText(line, x, y + n++ * lh); return n; };
+  function drawCardXR() {
+    const s = SAT.card.s, g = ccv.getContext('2d');
+    const body = (draw) => {                   // lays the text out (draw false: only measures); -> height used
+      const say = draw ? g.fillText.bind(g) : () => {}, wr = (t, y, lh, n) => { const f = g.fillText; if (!draw) g.fillText = () => {}; const k = wrap(g, t, 34, y, 956, lh, n); g.fillText = f; return k; };
+      g.textBaseline = 'top'; g.fillStyle = s.c.color; g.font = '700 50px system-ui,sans-serif'; say(s.c.name, 34, 28, 760);
+      g.fillStyle = '#8fa6c0'; g.font = '500 26px system-ui,sans-serif'; g.textAlign = 'right'; say('✕  pinch the card to close', 990, 40); g.textAlign = 'left';
+      g.fillStyle = '#e6eef8'; g.font = '30px system-ui,sans-serif'; let y = 104 + 40 * wr(s.c.info, 104, 40, 6);
+      if (s.c.role) { g.fillStyle = '#ffd27a'; g.font = '600 28px system-ui,sans-serif'; y += 14 + 36 * wr('In this globe: ' + s.c.role, y + 14, 36, 2); }
+      g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif'; y += 18 + 32 * wr(liveTxt(s) + '  ·  ' + orbitTxt(s), Math.min(y + 18, 520), 32, 2);
+      return Math.min(597, y + 26);
+    };
+    g.clearRect(0, 0, 1024, 600); const h = body(false);
+    g.fillStyle = 'rgba(8,16,30,.94)'; g.strokeStyle = s.c.color; g.lineWidth = 5; g.beginPath(); g.roundRect(3, 3, 1018, h - 3, 30); g.fill(); g.stroke();
+    body(true); ctex.needsUpdate = true;
+  }
+  function cardLive() { const s = SAT.card.s; if (!s) return; $('scl').textContent = liveTxt(s); if (cardMesh.visible) drawCardXR(); }
+  SAT.showCard = s => {
+    SAT.card.s = s; SAT.card.t = 0;
+    card.querySelector('h2').textContent = s.c.name; card.style.setProperty('--sc', s.c.color);
+    $('sci').textContent = s.c.info; $('scr').textContent = s.c.role ? 'In this globe: ' + s.c.role : ''; $('scr').hidden = !s.c.role;
+    $('sco').textContent = orbitTxt(s); cardLive();
+    if (XR.session) {                         // beside you, a little left of straight ahead, facing you
+      const c = r.xr.getCamera(), hp = c.getWorldPosition(V()), f = c.getWorldDirection(V()); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
+      cardMesh.position.copy(hp).addScaledVector(f, .75).addScaledVector(V().crossVectors(f, V(0, 1, 0)), -.42); cardMesh.position.y -= .06; cardMesh.lookAt(hp);
+      cardMesh.visible = true; card.hidden = true; drawCardXR();
+    } else { card.hidden = false; cardMesh.visible = false; }
+    if (panel.visible) drawPanel();
+  };
+  SAT.hideCard = () => { SAT.card.s = null; card.hidden = true; cardMesh.visible = false; if (panel.visible) drawPanel(); };
+  SAT.cardOn = () => !!SAT.card.s;
+  SAT.cardHit = (o, d) => { if (!cardMesh.visible) return false; rc.set(o, d); if (!rc.intersectObject(cardMesh, false).length) return false; SAT.hideCard(); return true; };
+  $('scx').addEventListener('click', () => SAT.hideCard());
   SAT.ride = s => {
-    if (!s || SAT.riding === s) return; if (SAT.riding) SAT.leave();
-    if (ANIM && AN.playing) AN.toggle();        // the timeline runs at hours per second, far too fast to ride along
-    const xr = !!XR.session; SAT.riding = s; SAT.yaw = new THREE.Quaternion(); SAT.anchor = V();
+    if (!s) return; if (SAT.riding === s) { SAT.showCard(s); return; } if (SAT.riding) SAT.leave();
+    if (ANIM && AN.playing) AN.toggle();        // the animation timeline runs at hours per second, far too fast to ride along
+    const xr = !!XR.session; SAT.riding = s; SAT.yaw = new THREE.Quaternion(); SAT.anchor = V(); SAT.select(s);
     if (xr) {                                   // the satellite goes 2.2 m in front of you, a little below eye level, flying the way you face
       const c = r.xr.getCamera(), hp = c.getWorldPosition(V()), f = c.getWorldDirection(V()); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
       SAT.anchor.copy(hp).addScaledVector(f, 2.2); SAT.anchor.y -= .45; SAT.yaw.setFromUnitVectors(V(0, 0, -1), f);
-      SAT.save = { xr: true, near: cam.near, far: cam.far }; cam.near = .12; cam.far = Math.max(cam.far, R * XR_S * 1.3);
+      SAT.save = { xr: true, near: cam.near, far: cam.far }; cam.near = .12; cam.far = Math.max(cam.far, R * XR_S * 1.3, (s.p.length() + 2) * XR_S);
       panel.position.copy(hp).addScaledVector(f, .5).addScaledVector(V().crossVectors(f, V(0, 1, 0)), .42); panel.position.y -= .42; panel.lookAt(hp);
     } else {
       SAT.save = { pos: cam.position.clone(), min: ctl.minDistance, max: ctl.maxDistance, near: cam.near };
@@ -1834,42 +2053,53 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     }
     // seen from orbit, cloud tops and mountains drawn 20x too tall would reach the satellite: show heights true to scale while riding
     const ex = $('oExag'); SAT.save.exag = ex.value; if (+ex.value !== +ex.min) { ex.value = ex.min; ex.dispatchEvent(new Event('input')); }
-    $('leave').textContent = `← Leave ${s.c.name}`; $('leave').hidden = xr; if (panel.visible) drawPanel();
+    $('leave').textContent = `← Leave ${s.c.name}`; $('leave').hidden = xr; SAT.frame(); SAT.showCard(s);
   };
   SAT.leave = () => {
-    const sv = SAT.save; if (!SAT.riding) return; SAT.riding = null; $('leave').hidden = true;
+    const sv = SAT.save; if (!SAT.riding) return; SAT.riding = null; $('leave').hidden = true; SAT.hideCard();
     const ex = $('oExag'); if (ex.value !== sv.exag) { ex.value = sv.exag; ex.dispatchEvent(new Event('input')); }
     if (sv.xr) { cam.near = sv.near; cam.far = sv.far; holder.scale.setScalar(XR.scale); XR.placed = false; }
     else { holder.position.set(0, 0, 0); holder.quaternion.identity(); holder.scale.setScalar(1);
       ctl.minDistance = sv.min; ctl.maxDistance = sv.max; cam.near = sv.near; cam.updateProjectionMatrix(); cam.position.copy(sv.pos); ctl.update(); }
     if (panel.visible) drawPanel();
   };
-  // a quick pinch or trigger pull in VR: twice on the same satellite within 0.8 s rides it; twice in empty space while riding leaves
+  // a quick pinch or trigger pull in VR: once on a satellite selects it, twice within 0.8 s rides it (once more on the one you
+  // ride brings its card back); twice in empty space while riding leaves
   SAT.pick = (o, d) => {
     if (!SAT.on) return false; const s = SAT.hit(o, d), now = performance.now(), twice = SAT.last && SAT.last.s === s && now - SAT.last.t < 800;
     if (!s && !SAT.riding) return false;
+    if (s && !twice) { if (s === SAT.riding) SAT.showCard(s); else SAT.select(s); }
     SAT.last = twice ? null : { s, t: now }; if (twice) { if (s) SAT.ride(s); else SAT.leave(); }
     return true;
   };
   const rcS = new THREE.Raycaster(), ndc = new THREE.Vector2();
   const atScreen = (x, y) => { const b = cv.getBoundingClientRect(); ndc.set((x - b.left) / b.width * 2 - 1, 1 - (y - b.top) / b.height * 2); rcS.setFromCamera(ndc, cam); return SAT.hit(rcS.ray.origin, rcS.ray.direction); };
+  // a click (a press that hardly moved) selects what it is on; in empty space it clears the selection (not while riding)
+  let down = null;
+  const clickAt = (x, y) => { const s = atScreen(x, y); if (s) { if (s === SAT.riding) SAT.showCard(s); else SAT.select(s); } else if (!SAT.riding) SAT.select(null); };
+  cv.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
   cv.addEventListener('dblclick', e => { if (!XR.session) SAT.ride(atScreen(e.clientX, e.clientY)); });
-  let tap0 = null;                              // touch screens: two taps close together
-  cv.addEventListener('pointerup', e => { if (e.pointerType === 'mouse' || XR.session || !SAT.on) return; const n = performance.now();
-    if (tap0 && n - tap0.t < 400 && Math.hypot(e.clientX - tap0.x, e.clientY - tap0.y) < 30) { tap0 = null; SAT.ride(atScreen(e.clientX, e.clientY)); } else tap0 = { t: n, x: e.clientX, y: e.clientY }; });
-  $('leave').addEventListener('click', () => SAT.leave()); addEventListener('keydown', e => { if (e.key === 'Escape') SAT.leave(); });
-  const satSync = () => { SAT.on = $('oSat').checked; satG.visible = SAT.on; if (!SAT.on) SAT.leave(); if (panel.visible) drawPanel(); };
+  let tap0 = null;                              // touch screens: one tap selects, two taps close together go there
+  cv.addEventListener('pointerup', e => {
+    if (XR.session || !SAT.on || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+    if (e.pointerType === 'mouse') return clickAt(e.clientX, e.clientY);
+    const n = performance.now();
+    if (tap0 && n - tap0.t < 400 && Math.hypot(e.clientX - tap0.x, e.clientY - tap0.y) < 30) { tap0 = null; SAT.ride(atScreen(e.clientX, e.clientY)); }
+    else { tap0 = { t: n, x: e.clientX, y: e.clientY }; clickAt(e.clientX, e.clientY); } });
+  $('leave').addEventListener('click', () => SAT.leave());
+  addEventListener('keydown', e => { if (e.key === 'Escape') { if (SAT.riding) SAT.leave(); else if (SAT.card.s) SAT.hideCard(); else SAT.select(null); } });
+  const satSync = () => { SAT.on = $('oSat').checked; satG.visible = SAT.on; if (!SAT.on) { SAT.leave(); SAT.select(null); } if (panel.visible) drawPanel(); };
   $('oSat').closest('label').hidden = false; $('oSat').addEventListener('change', satSync);
-  $('oSat').closest('label').title = 'Paths and positions of ' + SAT.list.map(s => s.c.name).join(', ') + ' at the time of the picture. Double-click one to go there.';
+  $('oSat').closest('label').title = 'Paths and positions of ' + SAT.list.map(s => s.c.name).join(', ') + '. Click one to select it, double-click to go there.';
   satSync();
 }
-window.globe = { SAT, satG, XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh, BENCH, runBench, benchMesh, hovMesh, r, get clouds() { return clouds; }, get cloudsLite() { return cloudsLite; }, get cloudsXR() { return cloudsXR; }, noiseTex1 };   // handle for debugging in the headset's console
+window.globe = { SAT, satG, XR, holder, world, panel, BTN, drawPanel, timeSet, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh, BENCH, runBench, benchMesh, hovMesh, r, get clouds() { return clouds; }, get cloudsLite() { return cloudsLite; }, get cloudsXR() { return cloudsXR; }, noiseTex1 };   // handle for debugging in the headset's console
 
 const tmp = new THREE.Vector3(), cpos = new THREE.Vector3(), clock = new THREE.Clock();
 r.setAnimationLoop((t, frame) => {
   const dt = Math.min(clock.getDelta(), .1); fpsTick(t);
   if (preQ.length) r.initTexture(preQ.shift());
-  if (ANIM) AN.tick(dt);
+  if (ANIM || TL48) AN.tick(dt);
   if (XR.session && frame) xrFrame(frame, dt);
   else {
     ctl.update();
@@ -1885,7 +2115,7 @@ r.setAnimationLoop((t, frame) => {
   const gq = gpuBegin(); r.render(sc, cam); gpuEnd(gq);
 });
 </script>
-<img id="earth" hidden alt="" src="__TEX__"><img id="calpha" hidden alt="" src="__ALPHA__"><img id="cheight" hidden alt="" src="__HEIGHT__"><img id="csoft" hidden alt="" src="__SOFT__"><img id="clight" hidden alt="" src="__LIGHT__">
+<img id="earth" hidden alt="" src="__TEX__"><img id="calpha" hidden alt="" src="__ALPHA__"><img id="cheight" hidden alt="" src="__HEIGHT__"><img id="csoft" hidden alt="" src="__SOFT__"><img id="clight" hidden alt="" src="__LIGHT__"><img id="dmap" hidden alt="" src="__DAYMAP__"><img id="nmap" hidden alt="" src="__NIGHTMAP__">
 __FRAMES__
 </body></html>"""
 page = (page.replace("__TITLE__", html.escape(title)).replace("__SUB__", html.escape(sub))
@@ -1899,7 +2129,9 @@ page = (page.replace("__TITLE__", html.escape(title)).replace("__SUB__", html.es
             .replace("__ALPHA__", "data:image/jpeg;base64," + base64.b64encode(alpha_raw).decode() if alpha_raw else "")
             .replace("__HEIGHT__", "data:image/png;base64," + base64.b64encode(height_raw).decode() if height_raw else "")
             .replace("__SOFT__", "data:image/png;base64," + base64.b64encode(soft_shape).decode() if soft_shape else "")
-            .replace("__LIGHT__", "data:image/png;base64," + base64.b64encode(soft_light).decode() if soft_light else ""))
+            .replace("__LIGHT__", "data:image/png;base64," + base64.b64encode(soft_light).decode() if soft_light else "")
+            .replace("__DAYMAP__", "data:image/jpeg;base64," + base64.b64encode(day_raw).decode() if day_raw else "")
+            .replace("__NIGHTMAP__", "data:image/jpeg;base64," + base64.b64encode(lights_raw).decode() if lights_raw else ""))
 tmp_out = f"{out}.tmp{os.getpid()}"
 Path(tmp_out).write_text(page, encoding="utf-8"); os.replace(tmp_out, out)   # atomic
 print(f"wrote {out}  ({len(page)/1e6:.1f} MB, texture {len(raw)/1e6:.1f} MB)")
