@@ -31,6 +31,10 @@
 #                         spheres above it (high cloud: cirrus and storm tops; low and middle cloud), split by the
 #                         measured cloud-top height. No relief, no terrain data, no soft-cloud data; light enough for
 #                         a Quest 2 at full frame rate. Default output name ends in _stylized.html
+#       --no-satellites   leave out the satellites (ISS, Landsat 8 and 9, Sentinel-2). By default satellites.py looks up their
+#                         orbital elements for the time of the picture (CelesTrak, or SatChecker for past dates) and the
+#                         page gets a Satellites switch: paths, simple 3D models, double-click one to go there
+#       --tle FILE        take the orbital elements from this text file (two- or three-line element sets) first
 #       --hard-clouds     skip the display softening of the clouds (rounded tops, baked cloud self-shadow and
 #                         folds); by default it is baked in and the page has a 'Soft clouds' checkbox
 #   -t, --title TEXT      caption title   (default from the YYYYMMDDTHHMMZ stamp in the name)
@@ -49,7 +53,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENDOR="$HERE/vendor"; THREE_VER=0.160.0; CEL_VER=0.7.35
-TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1; DEPTH_ON=0; STYL=0
+TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1; DEPTH_ON=0; STYL=0; SATS=1; TLE=""
 BUILD=(); DOBUILD=0; ANIM=0; FRAMES=()
 
 while [[ $# -gt 0 ]]; do
@@ -68,6 +72,8 @@ while [[ $# -gt 0 ]]; do
     --terrain-on) TERRAIN_ON=1; shift;;
     --hard-clouds) SOFT=0; shift;;
     --stylized) STYL=1; SOFT=0; DEM=none; shift;;
+    --no-satellites) SATS=0; shift;;
+    --tle) TLE="$2"; shift 2;;
     --animate) ANIM=1; shift;;
     --depth-on) DEPTH_ON=1; shift;;
     -t|--title) TITLE="$2"; shift 2;;
@@ -75,7 +81,7 @@ while [[ $# -gt 0 ]]; do
     -w|--width) WIDTH="$2"; shift 2;;
     -q|--quality) QUALITY="$2"; shift 2;;
     -b|--build) shift; DOBUILD=1; BUILD=("$@"); break;;
-    -h|--help) sed -n '2,52p' "$0"; exit 0;;
+    -h|--help) sed -n '2,56p' "$0"; exit 0;;
     *) TEX="$1"; FRAMES+=("$1"); shift;;
   esac
 done
@@ -119,6 +125,7 @@ mkdir -p "$VENDOR"
 fetch() { [[ -s "$VENDOR/$1" ]] || { echo ">> fetching $2"; curl -fsSL -o "$VENDOR/$1" "$2"; }; }
 fetch three.module.min.js "https://cdn.jsdelivr.net/npm/three@$THREE_VER/build/three.module.min.js"
 fetch OrbitControls.js    "https://cdn.jsdelivr.net/npm/three@$THREE_VER/examples/jsm/controls/OrbitControls.js"
+fetch satellite.min.js    "https://cdn.jsdelivr.net/npm/satellite.js@5.0.0/dist/satellite.min.js"
 if ! grep -q '"v":2' "$VENDOR/sky.json" 2>/dev/null; then
   TMP=$(mktemp -d)
   for f in stars.6.json constellations.lines.json constellations.json starnames.json; do
@@ -153,7 +160,7 @@ fi
 
 STAMP=$(basename "$TEX" | grep -oE '[0-9]{8}T[0-9]{4}Z' || true)
 
-GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" GLOBE_DEPTH_ON="$DEPTH_ON" GLOBE_STYLIZED="$STYL" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
+GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" GLOBE_DEPTH_ON="$DEPTH_ON" GLOBE_STYLIZED="$STYL" GLOBE_SATS="$SATS" GLOBE_TLE="$TLE" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
 import base64, datetime as dt, html, io, json, os, re, sys, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 tex, out, vendor, stamp, title, sub, width, quality, city, pin, star_r, stars_on, tz_name, exag, flat, cdn = sys.argv[1:17]
@@ -448,6 +455,19 @@ cfg = {"iso": iso, "lat": lat, "lon": lon, "label": label, "starR": float(star_r
        "sun": lmeta["sun"] if layers else None, "zmax": lmeta.get("height_max_m", 20000) if layers else 20000,
        "dem": dem_cfg, "terrainOn": os.environ.get("GLOBE_TERRAIN_ON") == "1", "soft": bool(soft_shape), "frames": frames_cfg, "tz": tz, "depthOn": os.environ.get("GLOBE_DEPTH_ON") == "1",
        "stylized": bool(layers) and os.environ.get("GLOBE_STYLIZED") == "1"}
+# satellites: orbital elements for the time of the picture (the middle of an animation); never a reason for the build to fail
+sats = []
+if os.environ.get("GLOBE_SATS") != "0" and (iso or frames_cfg):
+    try:
+        import datetime as _dt
+        sys.path.insert(0, os.environ["GLOBE_KIT"]); import satellites
+        ts = [_dt.datetime.strptime(f["iso"], "%Y-%m-%dT%H:%M:%SZ") for f in frames_cfg] if frames_cfg else [_dt.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")]
+        mid = (ts[0] + (ts[-1] - ts[0]) / 2).replace(tzinfo=_dt.timezone.utc)
+        sats = satellites.get_tles(mid, os.environ.get("GLOBE_CACHE") or Path(os.environ["GLOBE_KIT"]) / "cache", os.environ.get("GLOBE_TLE") or None)
+        print(">> satellites: " + (", ".join(f"{s_['name']} ({s_['src']})" for s_ in sats) or "none found; the page is built without them"))
+    except Exception as e:
+        print(f">> satellites: skipped ({e})")
+cfg["sats"] = sats
 sky = (vendor / "sky.json").read_text(encoding="utf-8")
 js = lambda p: "data:text/javascript;base64," + base64.b64encode(p.read_bytes()).decode()
 safe = lambda s: s.replace("</", "<\\/")
@@ -469,6 +489,7 @@ html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 sy
 #anim:not([hidden])~#fps{top:66px}#fps[hidden]{display:none}
 #anim select{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:4px 6px;font:inherit}#play{min-width:2.6em}
 #btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+#leave{position:fixed;top:68px;left:50%;transform:translateX(-50%);z-index:4;background:#7a4b12}#leave[hidden]{display:none}
 button{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:0 14px;min-height:44px;font:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offset:2px}
 #opts{background:rgba(8,16,30,.78);border:1px solid #1e3350;border-radius:10px;padding:6px 12px}
@@ -497,6 +518,7 @@ body.explore #c{cursor:crosshair}
 <div id="cap"><h1>__TITLE__</h1><div>__SUB__</div><small><span id="exnote"></span>Star map seen from outside the celestial sphere, so constellations appear mirror-reversed. Star data: d3-celestial. __DEMCREDIT__</small></div>
 <div id="anim" hidden><button id="play" title="Play / pause (space)">❚❚</button><input id="tl" type="range" min="0" max="1000" value="0" aria-label="Time"><span id="tlab"></span><select id="spd" title="Speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
 <div id="fps" hidden></div>
+<button id="leave" hidden></button>
 <div id="ui">
   <div id="btns"><button id="vr" disabled title="Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR">VR: use a headset</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
   <div id="opts">
@@ -505,6 +527,7 @@ body.explore #c{cursor:crosshair}
     <label><input type="checkbox" id="oExp"> Explore stars</label>
     <label><input type="checkbox" id="oPin" checked> City pin</label>
     <label><input type="checkbox" id="oGrid"> Lat/lon grid</label>
+    <label hidden><input type="checkbox" id="oSat"> Satellites</label>
     <label title="Frames per second (also on the VR panel's FPS button); add ?fps=1 to the address to start with it on"><input type="checkbox" id="oFps"> Frame rate</label>
     <button id="bench" type="button" title="Switch features off one at a time for a few seconds each and show the frame rate of each (keep the view still)">Run benchmark</button>
     <div id="cl" hidden><hr>
@@ -523,12 +546,14 @@ body.explore #c{cursor:crosshair}
 <script id="cfg" type="application/json">__CFG__</script>
 <script id="sky" type="application/json">__SKY__</script>
 <script id="dem" type="application/octet-stream">__DEM__</script>
+<script>__SATJS__</script>
 <script type="importmap">{"imports":{"three":"__THREE__","orbit":"__ORBIT__"}}</script>
 <script type="module">
 import * as THREE from 'three'; import { OrbitControls } from 'orbit';
 const $ = id => document.getElementById(id);
 const CFG = JSON.parse($('cfg').textContent), SKY = JSON.parse($('sky').textContent);
 const D = Math.PI / 180;
+const SAT = { list: [], on: false, riding: null, last: null, save: null, frame() {}, pick: () => false, leave() {}, hit: () => null };   // filled in below when the page has satellites
 // Earth-fixed position for lat/lon (deg) at radius r; matches three.js SphereGeometry UVs
 const P = (lat, lon, r) => new THREE.Vector3(r * Math.cos(lat * D) * Math.cos(lon * D), r * Math.sin(lat * D), -r * Math.cos(lat * D) * Math.sin(lon * D));
 
@@ -545,7 +570,7 @@ function fitDistance() {
   const v = cam.fov * D / 2, h = Math.atan(Math.tan(v) * cam.aspect);
   return 1 / Math.sin(0.66 * Math.min(v, h));
 }
-function centreOnCity() { cam.position.copy(P(CFG.lat, CFG.lon, fitDistance())); ctl.update(); }
+function centreOnCity() { SAT.leave(); cam.position.copy(P(CFG.lat, CFG.lon, fitDistance())); ctl.update(); }
 
 // ---------------- Earth (+ separate 3D cloud layer when the build produced one)
 const TL = new THREE.TextureLoader();
@@ -1230,11 +1255,18 @@ const BTN = [
   ['Spin', () => XR.spin, () => { XR.spin = !XR.spin; }, null, 0, 3, cell6],
   ['Size −', null, () => setScale(XR.scale / 1.25), null, 1, 3, cell6],
   ['Size +', null, () => setScale(XR.scale * 1.25), null, 2, 3, cell6],
-  ['Face ' + CFG.label, null, () => { XR.placed = false; }, null, 3, 3, cell6],
+  ['Face ' + CFG.label, () => !!SAT.riding, () => { if (SAT.riding) SAT.leave(); else XR.placed = false; }, null, 3, 3, cell6],
   ['FPS', () => $('oFps').checked, () => flip('oFps', 'change'), null, 4, 3, cell6],
   ['Benchmark', () => BENCH.run, () => runBench(), null, 5, 3, cell6],
 ].map(([text, on, act, dis, col, row, at]) => ({ text, on, act, dis, ...at(col, row) }));
 BTN.find(b => b.text === 'Benchmark').label = () => BENCH.run ? 'Stop' : BENCH.shown ? 'Close' : 'Benchmark';
+BTN.find(b => b.text.startsWith('Face ')).label = () => SAT.riding ? 'Leave' : 'Face ' + CFG.label;
+if (CFG.sats && CFG.sats.length) {                 // Satellites button: the second row becomes six wide (the stylized page has a free cell in the first row)
+  const sb = { text: 'Satellites', on: () => SAT.on, act: () => flip('oSat', 'change'), dis: null };
+  if (CFG.stylized) Object.assign(sb, cell5(4, 0));
+  else { ['Terrain', 'Stars', 'Constellations', 'Lat/lon grid', 'City pin'].forEach((t, i) => Object.assign(BTN.find(b => b.text === t), cell6(i, 1))); Object.assign(sb, cell6(5, 1)); }
+  BTN.push(sb);
+}
 if (CFG.stylized) {                                // stylized page: High / Low cloud buttons replace 3D tops, Soft, Depth and Terrain
   const keep = BTN.filter(b => !['3D tops', 'Soft', 'Depth', 'Terrain'].includes(b.text)), at = (t, c, r) => Object.assign(keep.find(b => b.text === t), cell5(c, r));
   BTN.length = 0; BTN.push(...keep,
@@ -1262,7 +1294,8 @@ function drawPanel() {
   g.fillStyle = '#fff'; g.font = '600 38px system-ui,sans-serif'; g.textBaseline = 'middle';
   g.fillText(document.querySelector('#cap h1').textContent, 28, 58, PW - 290);
   g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif';
-  g.fillText('Pinch or trigger and move: turn  ·  both hands: resize  ·  quick pinch on a star: its name', 28, 120, PW - 56);
+  g.fillText(SAT.riding ? `Riding ${SAT.riding.c.name}  ·  Leave, or pinch twice in empty space, to go back` : SAT.on ? 'Pinch or trigger and move: turn  ·  both hands: resize  ·  pinch a satellite twice: go there'
+    : 'Pinch or trigger and move: turn  ·  both hands: resize  ·  quick pinch on a star: its name', 28, 120, PW - 56);
   g.textAlign = 'center';
   for (const b of BTN) {
     const dis = b.dis && b.dis(), on = b.on && b.on(), hov = false;   // hover: drawn by hovMesh
@@ -1482,7 +1515,7 @@ function place(tf) {               // globe 1 m ahead at eye level, pinned city 
   panel.visible = true; drawPanel();
 }
 function startXR(s) {
-  XR.session = s; XR.placed = false; holder.visible = false; hideTip();
+  SAT.leave(); XR.session = s; XR.placed = false; holder.visible = false; hideTip();
   s.addEventListener('end', endXR);
   s.addEventListener('selectstart', onSelStart); s.addEventListener('selectend', onSelEnd);
   s.addEventListener('inputsourceschange', e => { for (const src of e.removed) { XR.drags.delete(src); dropRay(src); dropHand(src); } });
@@ -1513,7 +1546,7 @@ function precompileXR() {
   clouds.material = kc; clouds.visible = kv; holder.visible = kh; shells.forEach((m, i) => { m.visible = keep[i][0]; m.material = keep[i][1]; });
 }
 function endXR() {
-  XR.session = null; XR.drags.clear(); XR.pinch = null; XR.hover = null;
+  SAT.leave(); XR.session = null; XR.drags.clear(); XR.pinch = null; XR.hover = null;
   for (const src of [...XR.rays.keys()]) dropRay(src);
   for (const src of [...XR.hands.keys()]) dropHand(src);
   while (XR.picks.length) dropPick(XR.picks.pop());
@@ -1545,7 +1578,7 @@ function onSelStart(e) {
 }
 function onSelEnd(e) {
   const g = XR.drags.get(e.inputSource); XR.drags.delete(e.inputSource);
-  if (g && !g.ui && !g.pinched && g.moved < .025 && performance.now() - g.t < 600) pickStarXR(g.o, g.d);
+  if (g && !g.ui && !g.pinched && g.moved < .025 && performance.now() - g.t < 600 && !SAT.pick(g.o, g.d)) pickStarXR(g.o, g.d);
 }
 function makeRay() {                 // pointer ray plus a cursor dot where it meets the panel or the globe
   const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(), V(0, 0, -1)]),
@@ -1634,7 +1667,7 @@ function dropPick(k) { sky.remove(k.sp); k.sp.material.map.dispose(); k.sp.mater
 const o1 = V(), d1 = V(), eye = V(), dl = V(), axis = V(), qd = new THREE.Quaternion();
 function xrFrame(frame, dt) {
   const ref = r.xr.getReferenceSpace(), vp = frame.getViewerPose(ref); if (!vp) return;
-  if (!XR.placed) { place(vp.transform); XR.placed = true; holder.visible = true; }
+  if (!XR.placed && !SAT.riding) { place(vp.transform); XR.placed = true; holder.visible = true; }
   const ep = vp.transform.position; eye.set(ep.x, ep.y, ep.z);
   // controller and hand rays (Quest): show where they point, highlight panel buttons, thumbsticks, draw hands
   let hov = null;
@@ -1654,7 +1687,7 @@ function xrFrame(frame, dt) {
     const gp = src.gamepad;
     if (gp && gp.axes.length >= 4) {
       const ax = gp.axes[2], ay = gp.axes[3];
-      if (Math.abs(ay) > .25) setScale(XR.scale * Math.exp(-ay * dt * 1.2));
+      if (Math.abs(ay) > .25 && !SAT.riding) setScale(XR.scale * Math.exp(-ay * dt * 1.2));
       if (Math.abs(ax) > .25) world.rotation.y += ax * dt * 1.5;
     }
   }
@@ -1666,7 +1699,7 @@ function xrFrame(frame, dt) {
     if (rp) { rayOf(rp, o1, d1); const ph = panelHit(o1, d1); if (ph) sliderTo(ph.x, g.slider); }
   }
   const act = [];
-  for (const [src, g] of XR.drags) if (!g.ui) { g.cur = handle(src, frame, ref, g.d0, g.cur || V()); if (g.cur) act.push(g); }
+  if (!SAT.riding) for (const [src, g] of XR.drags) if (!g.ui) { g.cur = handle(src, frame, ref, g.d0, g.cur || V()); if (g.cur) act.push(g); }
   if (act.length >= 2) {
     const dist = Math.max(act[0].cur.distanceTo(act[1].cur), .01);
     if (!XR.pinch) XR.pinch = { d: dist, s: XR.scale }; else setScale(XR.pinch.s * dist / XR.pinch.d);
@@ -1691,7 +1724,145 @@ function xrFrame(frame, dt) {
     const a = age < 5000 ? 1 : 1 - (age - 5000) / 1000; pk.sp.material.opacity = a; pk.rg.material.opacity = a; pk.rg.lookAt(eye);
   }
 }
-window.globe = { XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh, BENCH, runBench, benchMesh, hovMesh, r, get clouds() { return clouds; }, get cloudsLite() { return cloudsLite; }, get cloudsXR() { return cloudsXR; }, noiseTex1 };   // handle for debugging in the headset's console
+// ---------------- Satellites: where they were at the time of the picture, and their paths, from orbital elements (SGP4).
+// Element sets come from satellites.py at build time (CFG.sats). Positions are Earth-fixed like everything on the globe;
+// heights are true to scale (Earth radius 6,371 km = 1), the models are drawn far larger than life so they can be seen.
+// Double-click / double-tap / pinch twice on a satellite: the globe is turned and moved so that you sit just behind it,
+// level, flying forward. "Leave" (button, Esc, or two pinches in empty space) brings the normal view back.
+const satG = new THREE.Group(); satG.visible = false; world.add(satG);
+if (CFG.sats && CFG.sats.length && window.satellite) {
+  const SJ = window.satellite, NP = 120, RIDE = .006, RIDE_XR = .01, XR_S = 120;   // ride: model size (globe radii); VR: Earth radius in metres
+  const satSun = new THREE.DirectionalLight(0xffffff, 3.4); sc.add(satSun, new THREE.AmbientLight(0x9fb2d6, 1.5));
+  const geoPos = (rec, ms, out) => {
+    const d = new Date(ms), pv = SJ.propagate(rec, d); if (!pv || !pv.position) return null;
+    const g = SJ.eciToGeodetic(pv.position, SJ.gstime(d)); return out.copy(P(g.latitude / D, g.longitude / D, 1 + g.height / 6371));
+  };
+  // simple models, about 1 unit across. Axes: +X the way it flies, +Y away from the Earth, +Z to its right
+  const mat = c => new THREE.MeshLambertMaterial({ color: c }), at = (m, x, y, z) => { m.position.set(x, y, z); return m; };
+  const box = (w, h, d, c) => new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c));
+  const cyl = (rad, len, c, ax = 'y') => { const m = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, len, 14), mat(c)); if (ax === 'x') m.rotation.z = Math.PI / 2; if (ax === 'z') m.rotation.x = Math.PI / 2; return m; };
+  const GOLD = 0xc9a24a, CELL = 0x1c3a8a, WHITE = 0xe9edf2, GREY = 0x8e96a3, DARK = 0x2a2f3a, group = (...m) => { const g = new THREE.Group(); g.add(...m); return g; };
+  const MODEL = {
+    landsat: () => group(box(.34, .32, .32, GOLD),                                   // bus in gold foil
+      at(box(.16, .16, .18, WHITE), .09, -.22, 0), at(cyl(.05, .1, DARK), .09, -.32, 0),             // OLI imager and its aperture
+      at(box(.12, .1, .14, GREY), -.1, -.2, 0), at(cyl(.012, .2, GREY, 'z'), 0, .02, .26),            // TIRS; solar-array boom
+      at(box(.28, .015, .62, CELL), 0, .02, .66), at(cyl(.045, .03, WHITE), -.12, .18, -.08)),        // one solar wing; antenna
+    sentinel2: () => group(box(.4, .34, .3, DARK),
+      at(box(.24, .2, .26, WHITE), .04, -.26, 0), at(box(.16, .02, .12, 0x10131a), .04, -.365, 0),     // MSI imager and its slit
+      at(cyl(.012, .1, GREY, 'z'), 0, 0, .2), at(box(.26, .015, .2, CELL), 0, 0, .35), at(box(.26, .015, .2, CELL), 0, 0, .56), at(box(.26, .015, .2, CELL), 0, 0, .77),
+      at(cyl(.03, .08, GREY), -.1, .2, .05), at(cyl(.03, .08, GREY), -.1, .2, -.07), at(box(.4, .34, .012, GOLD), 0, 0, -.156)),
+    iss: () => { const g = group(box(.045, .045, 1, GREY),                                            // the long truss, across the flight path
+        at(cyl(.036, .5, WHITE, 'x'), -.02, -.045, 0), at(cyl(.03, .2, WHITE, 'x'), -.36, -.045, 0),   // pressurised modules along the flight path
+        at(cyl(.032, .24, WHITE, 'z'), .17, -.045, 0), at(cyl(.028, .12, WHITE), -.1, -.1, 0),
+        at(box(.02, .006, .3, CELL), -.36, -.045, 0), at(box(.02, .006, .26, CELL), -.24, -.045, 0));  // Russian-segment arrays
+      for (const z of [-.46, -.33, .33, .46]) for (const x of [-.19, .19]) g.add(at(box(.3, .008, .1, 0xb07a2e), x, 0, z));   // eight solar wings
+      for (const z of [-.15, .15]) g.add(at(box(.16, .006, .1, WHITE), -.11, .01, z));                 // radiators
+      return g; },
+  };
+  const mkLine = (n, col, op) => { const l = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)),
+    new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthWrite: false })); l.frustumCulled = false; satG.add(l); return l; };
+  for (const c of CFG.sats) {
+    let rec = null; try { rec = SJ.twoline2satrec(c.l1, c.l2); } catch (e) {}
+    if (!rec || !rec.no || !MODEL[c.kind]) continue;
+    const model = MODEL[c.kind](); satG.add(model);
+    const lab = label(c.name, V(), { size: .04, color: c.color, group: satG, fade: false, bold: true }); lab.center.set(.5, 0); lab.userData.asp = lab.scale.x / lab.scale.y;
+    SAT.list.push({ c, rec, model, lab, past: mkLine(NP, c.color, .32), next: mkLine(NP, c.color, .95), nadir: mkLine(2, c.color, .5), p: V(), size: .03, tTrack: -1e18,
+      period: 2 * Math.PI / rec.no * 60000, X: V(), Y: V(), Z: V() });
+  }
+  const eL = V(), t1 = V(), t2 = V(), m4 = new THREE.Matrix4(), qB = new THREE.Quaternion(), qW = new THREE.Quaternion();
+  const qT = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(0, 0, -1), V(0, 1, 0), V(1, 0, 0)));
+  SAT.now = () => ANIM ? AN.ms : when.getTime();
+  SAT.frame = () => {
+    if (!SAT.on) return;
+    const ms = SAT.now(), xr = !!XR.session, s0 = SAT.riding;
+    if (s0) {                                  // riding: turn and move the globe so the satellite sits at the anchor, level, flying forward
+      geoPos(s0.rec, ms, s0.p); basis(s0, ms);
+      qB.setFromRotationMatrix(m4.makeBasis(s0.X, s0.Y, s0.Z)).invert();
+      holder.quaternion.copy(SAT.yaw).multiply(qT).multiply(qB).multiply(qW.copy(world.quaternion).invert());
+      const S = xr ? XR_S : 1; holder.scale.setScalar(S);
+      holder.position.copy(s0.p).multiplyScalar(S).applyQuaternion(world.quaternion).applyQuaternion(holder.quaternion).negate().add(SAT.anchor);
+    }
+    holder.updateMatrixWorld(true);
+    (xr ? r.xr.getCamera() : cam).getWorldPosition(eL); world.worldToLocal(eL);
+    if (U) satSun.position.copy(U.uSun.value).transformDirection(world.matrixWorld).multiplyScalar(50); else satSun.position.set(30, 20, 30);
+    for (const s of SAT.list) {
+      const ok = !!geoPos(s.rec, ms, s.p); s.model.visible = s.lab.visible = s.past.visible = s.next.visible = s.nadir.visible = ok; if (!ok) continue;
+      basis(s, ms); const dist = eL.distanceTo(s.p);
+      s.size = s === s0 ? (xr ? RIDE_XR : RIDE) : Math.min(.13, Math.max(.012, dist * .04));
+      s.model.position.copy(s.p); s.model.quaternion.setFromRotationMatrix(m4.makeBasis(s.X, s.Y, s.Z)); s.model.scale.setScalar(s.size);
+      const lh = s === s0 ? s.size * .13 : Math.max(.016, dist * .02);
+      s.lab.position.copy(s.p).addScaledVector(s.Y, s.size * .6); s.lab.scale.set(lh * s.lab.userData.asp, lh, 1);
+      const na = s.nadir.geometry.attributes.position; na.setXYZ(0, s.p.x, s.p.y, s.p.z); t1.copy(s.Y).multiplyScalar(1.001); na.setXYZ(1, t1.x, t1.y, t1.z); na.needsUpdate = true;
+      if (Math.abs(ms - s.tTrack) > 15000) {   // the path: one orbit behind (faint) and one ahead (bright), over the turning Earth
+        s.tTrack = ms; const a = s.past.geometry.attributes.position, b = s.next.geometry.attributes.position;
+        for (let i = 0; i < NP; i++) { const f = i / (NP - 1);
+          if (geoPos(s.rec, ms - s.period * (1 - f), t1)) a.setXYZ(i, t1.x, t1.y, t1.z);
+          if (geoPos(s.rec, ms + s.period * f, t2)) b.setXYZ(i, t2.x, t2.y, t2.z); }
+        a.needsUpdate = b.needsUpdate = true;
+      }
+    }
+  };
+  function basis(s, ms) {                      // X the way it flies, Y away from the Earth, Z to its right
+    s.Y.copy(s.p).normalize(); if (!geoPos(s.rec, ms + 2000, t1)) t1.copy(s.p).add(s.X);
+    s.X.copy(t1).sub(s.p); s.X.addScaledVector(s.Y, -s.X.dot(s.Y)).normalize(); s.Z.crossVectors(s.X, s.Y);
+  }
+  // the satellite a ray (scene coordinates) points at, if any; ones behind the Earth don't count
+  SAT.hit = (o, d) => {
+    if (!SAT.on) return null;
+    holder.updateMatrixWorld(true); const S = holder.scale.x, oc = t2.copy(o).sub(holder.position), b = oc.dot(d), h = b * b - (oc.lengthSq() - S * S);
+    const tEarth = h > 0 && -b - Math.sqrt(h) > 0 ? -b - Math.sqrt(h) : Infinity; let best = null, bs = 1;
+    for (const s of SAT.list) { if (!s.model.visible) continue;
+      world.localToWorld(t1.copy(s.p)); const t = t1.clone().sub(o).dot(d); if (t <= 0 || t > tEarth) continue;
+      const miss = t1.distanceTo(o.clone().addScaledVector(d, t)) / (Math.max(s.size * .9, t / S * .025) * S);
+      if (miss < bs) { bs = miss; best = s; } }
+    return best;
+  };
+  SAT.ride = s => {
+    if (!s || SAT.riding === s) return; if (SAT.riding) SAT.leave();
+    if (ANIM && AN.playing) AN.toggle();        // the timeline runs at hours per second, far too fast to ride along
+    const xr = !!XR.session; SAT.riding = s; SAT.yaw = new THREE.Quaternion(); SAT.anchor = V();
+    if (xr) {                                   // the satellite goes 2.2 m in front of you, a little below eye level, flying the way you face
+      const c = r.xr.getCamera(), hp = c.getWorldPosition(V()), f = c.getWorldDirection(V()); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
+      SAT.anchor.copy(hp).addScaledVector(f, 2.2); SAT.anchor.y -= .45; SAT.yaw.setFromUnitVectors(V(0, 0, -1), f);
+      SAT.save = { xr: true, near: cam.near, far: cam.far }; cam.near = .12; cam.far = Math.max(cam.far, R * XR_S * 1.3);
+      panel.position.copy(hp).addScaledVector(f, .5).addScaledVector(V().crossVectors(f, V(0, 1, 0)), .42); panel.position.y -= .42; panel.lookAt(hp);
+    } else {
+      SAT.save = { pos: cam.position.clone(), min: ctl.minDistance, max: ctl.maxDistance, near: cam.near };
+      ctl.minDistance = RIDE * 1.5; ctl.maxDistance = 1.2; cam.near = RIDE * .2; cam.updateProjectionMatrix();
+      cam.position.set(RIDE * 1.2, RIDE * 1.5, RIDE * 4.2); ctl.update();
+    }
+    // seen from orbit, cloud tops and mountains drawn 20x too tall would reach the satellite: show heights true to scale while riding
+    const ex = $('oExag'); SAT.save.exag = ex.value; if (+ex.value !== +ex.min) { ex.value = ex.min; ex.dispatchEvent(new Event('input')); }
+    $('leave').textContent = `← Leave ${s.c.name}`; $('leave').hidden = xr; if (panel.visible) drawPanel();
+  };
+  SAT.leave = () => {
+    const sv = SAT.save; if (!SAT.riding) return; SAT.riding = null; $('leave').hidden = true;
+    const ex = $('oExag'); if (ex.value !== sv.exag) { ex.value = sv.exag; ex.dispatchEvent(new Event('input')); }
+    if (sv.xr) { cam.near = sv.near; cam.far = sv.far; holder.scale.setScalar(XR.scale); XR.placed = false; }
+    else { holder.position.set(0, 0, 0); holder.quaternion.identity(); holder.scale.setScalar(1);
+      ctl.minDistance = sv.min; ctl.maxDistance = sv.max; cam.near = sv.near; cam.updateProjectionMatrix(); cam.position.copy(sv.pos); ctl.update(); }
+    if (panel.visible) drawPanel();
+  };
+  // a quick pinch or trigger pull in VR: twice on the same satellite within 0.8 s rides it; twice in empty space while riding leaves
+  SAT.pick = (o, d) => {
+    if (!SAT.on) return false; const s = SAT.hit(o, d), now = performance.now(), twice = SAT.last && SAT.last.s === s && now - SAT.last.t < 800;
+    if (!s && !SAT.riding) return false;
+    SAT.last = twice ? null : { s, t: now }; if (twice) { if (s) SAT.ride(s); else SAT.leave(); }
+    return true;
+  };
+  const rcS = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  const atScreen = (x, y) => { const b = cv.getBoundingClientRect(); ndc.set((x - b.left) / b.width * 2 - 1, 1 - (y - b.top) / b.height * 2); rcS.setFromCamera(ndc, cam); return SAT.hit(rcS.ray.origin, rcS.ray.direction); };
+  cv.addEventListener('dblclick', e => { if (!XR.session) SAT.ride(atScreen(e.clientX, e.clientY)); });
+  let tap0 = null;                              // touch screens: two taps close together
+  cv.addEventListener('pointerup', e => { if (e.pointerType === 'mouse' || XR.session || !SAT.on) return; const n = performance.now();
+    if (tap0 && n - tap0.t < 400 && Math.hypot(e.clientX - tap0.x, e.clientY - tap0.y) < 30) { tap0 = null; SAT.ride(atScreen(e.clientX, e.clientY)); } else tap0 = { t: n, x: e.clientX, y: e.clientY }; });
+  $('leave').addEventListener('click', () => SAT.leave()); addEventListener('keydown', e => { if (e.key === 'Escape') SAT.leave(); });
+  const satSync = () => { SAT.on = $('oSat').checked; satG.visible = SAT.on; if (!SAT.on) SAT.leave(); if (panel.visible) drawPanel(); };
+  $('oSat').closest('label').hidden = false; $('oSat').addEventListener('change', satSync);
+  $('oSat').closest('label').title = 'Paths and positions of ' + SAT.list.map(s => s.c.name).join(', ') + ' at the time of the picture. Double-click one to go there.';
+  satSync();
+}
+window.globe = { SAT, satG, XR, holder, world, panel, BTN, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh, BENCH, runBench, benchMesh, hovMesh, r, get clouds() { return clouds; }, get cloudsLite() { return cloudsLite; }, get cloudsXR() { return cloudsXR; }, noiseTex1 };   // handle for debugging in the headset's console
 
 const tmp = new THREE.Vector3(), cpos = new THREE.Vector3(), clock = new THREE.Clock();
 r.setAnimationLoop((t, frame) => {
@@ -1709,6 +1880,7 @@ r.setAnimationLoop((t, frame) => {
   if (XR.session) r.xr.getCamera().getWorldPosition(cpos); else cpos.copy(cam.position);
   world.updateMatrixWorld(); world.worldToLocal(cpos); cpos.normalize();
   for (const s of labels) { tmp.copy(s.position); if (s.parent === sky || s.parent === cons) tmp.applyQuaternion(sky.quaternion); tmp.normalize(); s.material.opacity = Math.max(.12, Math.min(1, (tmp.dot(cpos) + .15) / .5)); }
+  SAT.frame();
   const gq = gpuBegin(); r.render(sc, cam); gpuEnd(gq);
 });
 </script>
@@ -1717,7 +1889,7 @@ __FRAMES__
 </body></html>"""
 page = (page.replace("__TITLE__", html.escape(title)).replace("__SUB__", html.escape(sub))
             .replace("__CFG__", safe(json.dumps(cfg, ensure_ascii=False)))
-            .replace("__SKY__", safe(sky))
+            .replace("__SKY__", safe(sky)).replace("__SATJS__", (vendor / "satellite.min.js").read_text(encoding="utf-8") if sats else "")
             .replace("__DEMCREDIT__", html.escape(dem_credit)).replace("__DEM__", dem_b64)
             .replace("__FRAMES__", frame_imgs)
             .replace("__THREE__", "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js" if cdn == "1" else js(vendor / "three.module.min.js"))

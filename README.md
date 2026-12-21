@@ -59,6 +59,25 @@ About 200 cities are built in (`cities.py`), with time zones and Turkish spellin
 `python3 -m pip install timezonefinder`. The globe pins and centres on that city; override with `-c NAME`
 or `-p LAT,LON,LABEL`.
 
+## Satellites
+
+Pages get a **Satellites** switch (Layers menu, and a button on the VR panel), off at the start. It shows the ISS, Landsat 8,
+Landsat 9 and the Sentinel-2 satellites in orbit at the time of the picture: each one's position at that moment, its path over
+the turning Earth (the last orbit faint, the next one bright), a line down to the point beneath it, and a simple 3D model.
+Heights are true to scale; the models are drawn far larger than life so they can be seen. In animations they move with the timeline.
+
+**Go to a satellite:** double-click it (double-tap on a touch screen; in VR point at it and pinch or pull the trigger twice).
+The globe is turned and moved so you sit just behind the satellite, level, flying forward; drag to look around it. While you
+are there, heights are shown true to scale (Height × 1) and an animation is paused. **Leave** with the button, Esc, the VR
+panel's Leave button, or two pinches in empty space.
+
+Positions come from orbital elements (TLEs) run through the standard SGP4 model
+([satellite.js](https://github.com/shashwatak/satellite-js), MIT, in `vendor/`). `satellites.py` looks the elements up when the
+page is built: CelesTrak for the last two weeks, the IAU CPS SatChecker service for earlier dates, Space-Track if
+`SPACETRACK_USER` / `SPACETRACK_PASS` are set; answers are kept in `cache/tle/`. A satellite whose nearest elements are too
+far from the picture's time is left out, and so is one not yet launched. `./satellites.py --time 2024-07-24T09:00Z` shows
+what would be used. To add satellites, edit the list at the top of `satellites.py`.
+
 ## Cloud rendering experiments
 
 [`experiments/`](experiments/) holds six candidate ways to draw 3D clouds from the satellite layers (height field, shells, two ray
@@ -192,6 +211,8 @@ December 2022, then Himawari-9.
 | `--animate` | Package all the textures given (two or more times) as one animation; see [Animation](#animation-the-last-few-hours) |
 | `--hard-clouds` | Leave out the soft-cloud data (about 0.9 MB) and the Soft clouds option |
 | `--depth-on` | Start with Cloud depth on |
+| `--no-satellites` | Leave the satellites out (no lookup of orbital elements) |
+| `--tle FILE` | Take orbital elements from this file first (two- or three-line element sets, or a `cache/tle/*.json`) |
 | `--stylized` | Lightweight stylized page: plain textured Earth, clouds as two smooth see-through spheres (high; low and middle) split by cloud-top height. Leaves out the terrain and soft-cloud data (about 2.6 MB smaller). Layers menu and VR panel get High clouds / Low clouds switches in place of 3D tops, Soft, Depth and Terrain. Works with `--animate` |
 | `--terrain-on`, `--dem FILE` | Start with terrain shown; use another elevation netCDF |
 | `--cdn` | Load three.js from jsDelivr instead of embedding it |

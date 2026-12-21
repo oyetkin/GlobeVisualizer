@@ -72,6 +72,10 @@ clouds look solid from the side) draws up to 2 layers in VR with a lighter shade
 The stylized page (`--stylized`, `docs/izmir_stylized.html`) has a simpler top row: Clouds, High clouds, Low clouds, Shadows. Its
 clouds are two smooth spheres with no relief and no 3D-texture reads, the lightest option for a Quest 2.
 
+Satellites (button on the panel): point at a satellite and pinch or pull the trigger twice to go there. The Earth is then
+120 m in radius around you, with the satellite 2 m ahead; the Face *city* button reads Leave, and two pinches in empty space also
+bring you back.
+
 Performance in VR:
 - The page asks the headset for 72 Hz (a Quest 2 may otherwise run the browser at 90 Hz). Add `?hz=90` to keep 90.
 - Automatic quality: while the headset misses its frame rate it steps down every 2 s: 2 depth layers → 1 → depth paused →
