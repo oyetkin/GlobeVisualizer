@@ -126,8 +126,21 @@ pinch the card (or point at it and pull the trigger). Click the satellite again 
 button) to bring the card back. While you are there, heights are shown true to scale (Height × 1) and an animation is paused;
 the 48-hour playback (below) keeps going, so you can fly along. Riding a geostationary satellite, the view looks down past it
 at the Earth 36,000 km below and stays tilted that way as you turn around the satellite, so the Earth never leaves the view;
-scroll out to see the whole disk. **Leave** with the button, Esc, the VR panel's Leave button, or
-two pinches in empty space.
+scroll out to see the whole disk. **Leave** with the button, Esc, a double-click on the satellite you are riding (in VR: pinch
+it twice), the VR panel's red **Leave satellite** button, or two pinches in empty space.
+
+**What it sees now (the box):** under each low-orbit imaging satellite (Landsat 8 and 9, Sentinel-2A/2B/2C, Terra, Suomi NPP)
+a box on the ground marks roughly what its imager is looking at: a square as wide as its swath (185 km, 290 km, 2,330 km and
+3,060 km), turned along its track and moving with it. The box is **red** where that satellite's picture of the day has data
+under it, and a **grey outline** where it has none: over open sea (Landsat and Sentinel-2 record land and coasts), on the
+night side (these imagers record reflected sunlight), in gaps in the archive, on a page built without the pictures, and at
+any moment outside the UTC day the picture is of (so in the 48-hour playback the boxes turn grey after midnight UTC). The
+geostationary satellites see a whole face of the Earth and get no box; neither does the ISS. For this the page carries a
+small map of where each picture has data (about 0.2 MB in all), made by `package_globe_v2.sh` from the pictures.
+
+**Zoom:** with satellites in the page you can zoom out until the furthest one's whole orbit is in view (the geostationary
+ring is 6.6 Earth radii out; about 28 Earth radii away on a wide screen, more on a narrow one), also while riding a
+satellite. In VR, Size − goes down to a globe about 6 cm across at arm's length for the same reason.
 
 Positions come from orbital elements (TLEs) run through the standard SGP4 model
 ([satellite.js](https://github.com/shashwatak/satellite-js), MIT, in `vendor/`). `satellites.py` looks the elements up when the
@@ -228,7 +241,7 @@ A time whose data is not published yet is left out with a warning (`--strict` st
 | Run benchmark | Keeps the current view and switches features off one at a time (about 3.5 s each, ~30 s in all), then lists frame rate, frame time and GPU time for each; your settings are restored afterwards. In VR: the Benchmark button, results beside the panel. Also in the console as `globe.bench` |
 | Terrain (relief) | Off at start. Raises the land by its height (ETOPO1 elevation, 10′ ≈ 18 km grid) with hill shading. The same Height × value exaggerates terrain and cloud tops, and clouds never sit below the ground, so mountains and clouds stay in proportion |
 | Height × | Exaggeration of cloud heights and terrain, ×1 to ×60 |
-| Satellites | Off at start. Click a satellite to select it (thick path), double-click to go there and see its card; see [Satellites](#satellites) |
+| Satellites | Off at start. Click a satellite to select it (thick path), double-click to go there and see its card, double-click it again to leave. A red box under a low-orbit imager shows what it sees now (grey outline: no data there); see [Satellites](#satellites) |
 | Next 48 h | Play, time slider and speed (1×–48× real time) for the 48 hours after the picture; see [The next 48 hours](#the-next-48-hours) |
 | Enter VR | Shown in VR browsers (Meta Quest Browser, Safari on Apple Vision Pro) when the page is served over https |
 
@@ -246,6 +259,7 @@ appears 1 m in front of you with the city facing you, and a control panel below 
 | Name a star | Point and click the trigger | Point and pinch quickly | Look at it and pinch quickly |
 | Layers, spin, size, face the city, exit | Point at the panel and click | Point at the panel and pinch | Look at a button and pinch |
 | Select a satellite / go there | Click it once / twice | Pinch once / twice | Look at it, pinch once / twice |
+| Leave the satellite you ride | Panel: **Leave satellite**, or click the satellite twice | The same, with pinches | Look at the button or the satellite and pinch (twice on the satellite) |
 | Close the satellite card | Point at the card and click | Point at the card and pinch | Look at the card and pinch |
 | Play the next 48 hours | Panel: Play 48 h, speed button, time slider | The same | The same |
 
@@ -394,3 +408,25 @@ workspace, which can reach SatChecker, NOAA's AWS buckets and NASA GIBS but not 
   Riding a geostationary satellite now looks down past it at the Earth, with `ctl.maxPolarAngle` 0.2 so the Earth stays in view
   while you turn, and `maxDistance` 4; `SAT.ride` computes the satellite's position first (it used to rely on the last frame).
   The 48-hour playback starts playing at 48× (`?play=0`: paused); VR switches it to 1× and back.
+
+### Third round (22 Dec 2026): the box, zoom, leaving, and the first pages built from a world pack
+
+A round of full-day Landsat/Sentinel-2 pictures, a coverage box and other changes (`1663d81`) was reverted (`cc47cbc`); this
+round brings back three things, written afresh:
+
+- **The box** (`SWATH`, `boxMat`, `updBox` in the page): one small mesh per low-orbit imager, placed in its vertex shader from
+  the satellite's `X`/`Y`/`Z`; depth pulled toward the eye by the height exaggerated clouds can reach, so clouds don't bury it
+  and a satellite in front still covers it. Red or grey comes from `sm<id>` images (1440 × 720 PNG, share of each cell of the
+  picture with data) that the packager makes from the `satimg_` pictures; red needs data under the box, the picture's UTC
+  day, and daylight at the satellite's ground point.
+- **Zoom:** `zoomMax()` sets `ctl.maxDistance` from the furthest satellite (`SAT.far`) and the screen's shape; riding allows
+  `(own radius + SAT.far) × 1.6`, with the near plane following the zoom and the ridden model growing as you back away. VR
+  minimum scale 0.03 when the page has satellites.
+- **Leaving:** `SAT.ride(s)` on the satellite you already ride leaves (double-click, double-tap, two pinches); the VR panel
+  has a red *Leave satellite* button beside Exit VR, shown only while riding (`hide` on a `BTN` entry).
+- **Pages:** built from world packs (`world_get.sh hampton_first_run`, `izmir_20240724`), the first real runs of the
+  Fetch world data job; `requirements.txt` gained `sgp4` for it. Settings and element sets of the Hampton pages are
+  unchanged from the previous build.
+- **Tested** headless (Chrome, SwiftShader): boxes red/grey over the day, zoom limits, leaving by double-click, and in an
+  emulated Quest 2 the Leave satellite button and two pinches; with Satellites off the page is pixel-identical to the
+  previous code (8 views). Not yet on a real headset.

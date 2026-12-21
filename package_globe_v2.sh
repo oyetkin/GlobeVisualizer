@@ -524,6 +524,17 @@ if sats and os.environ.get("GLOBE_SATIMG") != "0" and stamp and not frames_cfg:
             s_["img"] = {"desc": e["desc"], "source": e["source"]}
             mime = "image/webp" if e["file"].endswith(".webp") else "image/jpeg"
             sat_imgs += f'<img id="si{s_["id"]}" hidden alt="" src="data:{mime};base64,{base64.b64encode(b).decode()}">\n'
+            if s_["kind"] in ("landsat", "sentinel2", "terra", "npp"):
+                # where this picture has data, as a small map (1440 x 720, share of each cell with data): the page colours
+                # the box under the satellite from it, without having to decode the big picture
+                try:
+                    import numpy as _np
+                    from PIL import Image as _Im
+                    _has = _np.asarray(_Im.open(io.BytesIO(b)).convert("RGB")).max(2) > 10
+                    _m = _Im.fromarray(_has.astype(_np.uint8) * 255).resize((1440, 720), _Im.BOX); _bio = io.BytesIO(); _m.save(_bio, "PNG", optimize=True)
+                    sat_imgs += f'<img id="sm{s_["id"]}" hidden alt="" src="data:image/png;base64,{base64.b64encode(_bio.getvalue()).decode()}">\n'
+                except Exception as e_:
+                    print(f"   (no coverage map for {s_['name']}: {e_})")
         print(f">> satellite pictures: {n} ({tot / 1e6:.1f} MB) from {ixp.name}")
     else:
         print(f">> satellite pictures: none ({ixp.name} not found; make them with sat_images.py)")
@@ -554,7 +565,7 @@ html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 sy
   border:1px solid var(--sc,#2b4a72);border-left-width:5px;border-radius:12px;padding:10px 14px 12px;font-size:14px;line-height:1.45;color:#d6e2f0}
 #satcard[hidden]{display:none}#satcard h2{margin:0 30px 6px 0;font:700 19px system-ui,sans-serif;color:var(--sc,#fff)}
 #satcard p{margin:0 0 7px}#satcard #scr{color:#ffd27a}#satcard #scl,#satcard #sco{color:#8fa6c0;font-size:12.5px;margin:0}
-#satcard #scp{color:#9fe0ff}#satcard #scp button{min-height:28px;padding:0 10px;margin-left:6px;font-size:13px}
+#satcard #scb{color:#ffb4ab;font-size:12.5px}#satcard #scp{color:#9fe0ff}#satcard #scp button{min-height:28px;padding:0 10px;margin-left:6px;font-size:13px}
 #picnote{position:fixed;top:120px;left:50%;transform:translateX(-50%);z-index:4;max-width:min(560px,calc(100vw - 24px));background:rgba(8,16,30,.85);
   border:1px solid #2b4a72;border-radius:10px;padding:5px 12px;font-size:13px;line-height:1.4;color:#cfe3f5;text-align:center;pointer-events:none}#picnote[hidden]{display:none}
 #scx{position:absolute;top:6px;right:6px;min-height:32px;width:32px;padding:0;font-size:20px;line-height:1;background:transparent;color:#8fa6c0}#scx:hover{color:#fff}
@@ -589,7 +600,7 @@ body.explore #c{cursor:crosshair}
 <div id="anim" hidden><button id="play" title="Play / pause (space)">❚❚</button><input id="tl" type="range" min="0" max="1000" value="0" aria-label="Time"><span id="tlab"></span><select id="spd" title="Speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
 <div id="fps" hidden></div>
 <button id="leave" hidden></button>
-<div id="satcard" hidden role="dialog" aria-label="About this satellite"><button id="scx" title="Close (Esc)" aria-label="Close">×</button><h2></h2><p id="sci"></p><p id="scr"></p><p id="scp" hidden></p><p id="scl"></p><p id="sco"></p></div>
+<div id="satcard" hidden role="dialog" aria-label="About this satellite"><button id="scx" title="Close (Esc)" aria-label="Close">×</button><h2></h2><p id="sci"></p><p id="scr"></p><p id="scp" hidden></p><p id="scb" hidden></p><p id="scl"></p><p id="sco"></p></div>
 <div id="picnote" hidden></div>
 <div id="ui">
   <div id="btns"><button id="vr" disabled title="Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR">VR: use a headset</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
@@ -625,7 +636,7 @@ import * as THREE from 'three'; import { OrbitControls } from 'orbit';
 const $ = id => document.getElementById(id);
 const CFG = JSON.parse($('cfg').textContent), SKY = JSON.parse($('sky').textContent);
 const D = Math.PI / 180;
-const SAT = { list: [], on: false, riding: null, sel: null, last: null, save: null, card: { s: null }, frame() {}, pick: () => false, leave() {}, hit: () => null,
+const SAT = { list: [], far: 0, on: false, riding: null, sel: null, last: null, save: null, card: { s: null }, frame() {}, pick: () => false, leave() {}, hit: () => null,
   select() {}, showCard() {}, hideCard() {}, cardOn: () => false, cardHit: () => false };   // filled in below when the page has satellites
 // Earth-fixed position for lat/lon (deg) at radius r; matches three.js SphereGeometry UVs
 const P = (lat, lon, r) => new THREE.Vector3(r * Math.cos(lat * D) * Math.cos(lon * D), r * Math.sin(lat * D), -r * Math.cos(lat * D) * Math.sin(lon * D));
@@ -634,6 +645,12 @@ const r = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true }); r.setPix
 const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(35, 1, .01, 200);
 const ctl = new OrbitControls(cam, r.domElement);
 ctl.enableDamping = true; ctl.enablePan = false; ctl.minDistance = 1.25; ctl.maxDistance = 14;
+// how far out the view may go: 14 Earth radii, or far enough to have the furthest satellite's whole orbit in view
+// (geostationary: 6.6 Earth radii out), whichever is more; narrow screens need more distance for that
+function zoomMax() {
+  const v = cam.fov * D / 2, h = Math.atan(Math.tan(v) * cam.aspect);
+  return Math.max(14, SAT.far ? Math.min(90, SAT.far * 1.15 / Math.sin(.9 * Math.min(v, h))) : 0);
+}
 ctl.autoRotate = false; ctl.autoRotateSpeed = .5;   // start still, centred on the city
 const R = CFG.starR;
 // holder: where the globe sits in VR (identity on a normal screen); world: the Earth-fixed frame
@@ -1245,7 +1262,7 @@ const sp = $('spin'); sp.onclick = () => { ctl.autoRotate = !ctl.autoRotate; sp.
 $('go').textContent = 'Go to ' + CFG.label;
 $('go').onclick = () => { centreOnCity(); ctl.autoRotate = false; sp.textContent = 'Spin'; };
 
-const rs = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); };
+const rs = () => { r.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); if (!SAT.riding) ctl.maxDistance = zoomMax(); };
 addEventListener('resize', rs); rs(); centreOnCity();
 // ---------------- timeline. Animations (pages made with --animate): plays the satellite times in a loop.
 // Still pages with cloud layers: the next 48 hours from the picture's moment, at 1x-48x real time. The Earth turns (seen
@@ -1393,6 +1410,7 @@ if (CFG.stylized) {                                // stylized page: High / Low 
   at('Shadows', 3, 0); at('Stars', 0, 1); at('Constellations', 1, 1); at('Lat/lon grid', 2, 1); at('City pin', 3, 1);
 }
 BTN.push({ text: 'Exit VR', act: () => XR.session && XR.session.end(), x: PW - 230, y: 22, w: 206, h: 72 });
+BTN.push({ text: 'Leave satellite', red: true, hide: () => !SAT.riding, act: () => SAT.leave(), x: PW - 230 - 286, y: 22, w: 270, h: 72 });   // shown while you ride one
 if (ANIM) BTN.push({ text: 'Play', label: () => AN.playing ? 'Pause' : 'Play', on: () => AN.playing, act: () => AN.toggle(), ...cell(0, 4) });
 if (TL48) BTN.push({ text: 'Play', label: () => AN.playing ? 'Pause' : 'Play 48 h', on: () => AN.playing, act: () => AN.toggle(), x: 24, y: 598, w: 112, h: 96 },
   { text: 'Speed', label: () => AN.spd + '×', act: () => { const v = [1, 2, 4, 8, 16, 32, 48]; AN.speed(v[(v.indexOf(AN.spd) + 1) % v.length]); }, x: 148, y: 598, w: 104, h: 96 });
@@ -1412,14 +1430,15 @@ function drawPanel() {
   g.fillStyle = '#08101e'; g.strokeStyle = '#2b4a72'; g.lineWidth = 4;
   g.beginPath(); g.roundRect(2, 2, PW - 4, PH - 4, 28); g.fill(); g.stroke();
   g.fillStyle = '#fff'; g.font = '600 38px system-ui,sans-serif'; g.textBaseline = 'middle';
-  g.fillText(document.querySelector('#cap h1').textContent, 28, 58, PW - 290);
+  g.fillText(document.querySelector('#cap h1').textContent, 28, 58, PW - 290 - (SAT.riding ? 290 : 0));
   g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif';
-  g.fillText(SAT.riding ? `Riding ${SAT.riding.c.name}  ·  pinch the card to close it  ·  Leave, or pinch twice in empty space, to go back` : SAT.on ? 'Pinch or trigger and move: turn  ·  both hands: resize  ·  pinch a satellite: select, twice: go there'
+  g.fillText(SAT.riding ? `Riding ${SAT.riding.c.name}  ·  to go back: Leave satellite, or pinch it twice, or pinch twice in empty space` : SAT.on ? 'Pinch or trigger and move: turn  ·  both hands: resize  ·  pinch a satellite: select, twice: go there'
     : 'Pinch or trigger and move: turn  ·  both hands: resize  ·  quick pinch on a star: its name', 28, 120, PW - 56);
   g.textAlign = 'center';
   for (const b of BTN) {
+    if (b.hide && b.hide()) continue;
     const dis = b.dis && b.dis(), on = b.on && b.on(), hov = false;   // hover: drawn by hovMesh
-    g.fillStyle = dis ? '#18222f' : on ? (hov ? '#4a8ec8' : '#2f6fa3') : (hov ? '#2a5a88' : '#163a5e');
+    g.fillStyle = dis ? '#18222f' : b.red ? '#c62828' : on ? (hov ? '#4a8ec8' : '#2f6fa3') : (hov ? '#2a5a88' : '#163a5e');
     g.beginPath(); g.roundRect(b.x, b.y, b.w, b.h, 16); g.fill();
     if (on && !dis) { g.fillStyle = '#9fe0ff'; g.fillRect(b.x + 18, b.y + b.h - 14, b.w - 36, 5); }
     g.fillStyle = dis ? '#556070' : '#fff'; g.font = b.w < 160 ? '500 24px system-ui,sans-serif' : b.w < 200 ? '500 26px system-ui,sans-serif' : '500 30px system-ui,sans-serif';
@@ -1605,7 +1624,7 @@ function panelHit(o, d) {          // -> { b: button or null, dist } when the ra
   if (!panel.visible) return null;
   rc.set(o, d); const h = rc.intersectObject(panel, false)[0]; if (!h) return null;   // the panel itself, not its overlays
   const x = h.uv.x * PW, y = (1 - h.uv.y) * PH;
-  return { b: [...BTN, SL, ...(TIMED ? [TS] : [])].find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance, x, y };
+  return { b: [...BTN, SL, ...(TIMED ? [TS] : [])].find(b => !(b.hide && b.hide()) && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) || null, dist: h.distance, x, y };
 }
 function rayOf(pose, o, d) {
   const p = pose.transform.position, q = pose.transform.orientation;
@@ -1619,7 +1638,7 @@ function handle(src, frame, ref, d0, out) {
   const o = V(), d = V(); rayOf(rp, o, d); return out.copy(o).addScaledVector(d, d0);
 }
 function setScale(s) {
-  XR.scale = Math.min(3, Math.max(.08, s)); holder.scale.setScalar(XR.scale);
+  XR.scale = Math.min(3, Math.max(SAT.far ? .03 : .08, s)); holder.scale.setScalar(XR.scale);   // with satellites: small enough to see past the furthest one
 }
 const ang = v => Math.atan2(-v.z, v.x);   // azimuth that a rotation about +Y adds to
 function place(tf) {               // globe 1 m ahead at eye level, pinned city turned toward the viewer
@@ -1855,7 +1874,9 @@ function xrFrame(frame, dt) {
 // without elements is drawn at its station on the equator, without a path.
 // Click / tap / pinch a satellite: select it (its path is drawn thick). Double-click / double-tap / pinch twice: go there:
 // the globe is turned and moved so that you sit just behind it, level, flying forward, and a card says what it is.
-// The card closes with its × (in VR: pinch the card). "Leave" (button, Esc, or two pinches in empty space) goes back.
+// The card closes with its × (in VR: pinch the card). "Leave" (button, Esc, the VR panel's Leave satellite button, a
+// double-click or two pinches on the satellite you ride, or two pinches in empty space) goes back.
+// Under each low-orbit imaging satellite a box on the ground shows what its imager sees now (see "the box" below).
 const satG = new THREE.Group(); satG.visible = false; world.add(satG);
 if (CFG.sats && CFG.sats.length && window.satellite) {
   const SJ = window.satellite, NP = 120, RIDE = .006, RIDE_XR = .01, XR_S = 120, GEO_R = 1 + 35786 / 6371;
@@ -1980,6 +2001,46 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     const b = document.createElement('button'); b.textContent = SAT.pic.s === s ? 'Hide picture' : 'Show picture';
     b.onclick = () => { SAT.pic.on = SAT.pic.s !== s; SAT.showPic(SAT.pic.on ? s : null); }; p.append(b);
   };
+  // ---- the box: what a low-orbit imager sees right now, roughly: a square on the ground under it, as wide as its swath
+  // and turned along its track. Red (filled) where its picture of that day has data there; a grey outline where it has
+  // none: open ocean (Landsat and Sentinel-2 record land and coasts), the night side, gaps in the archive, a page built
+  // without the pictures, and any moment outside the UTC day the picture is of. Not drawn for the geostationary
+  // satellites (they see a whole face of the Earth) or the ISS (no imager here).
+  const SWATH = { landsat: 185, sentinel2: 290, terra: 2330, npp: 3060 };     // km across the track
+  const MW = 1440, MH = 720, DAY0 = Date.UTC(when.getUTCFullYear(), when.getUTCMonth(), when.getUTCDate()), bv = V();
+  const boxMat = () => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    uniforms: { uC: { value: V(0, 1, 0) }, uX: { value: V(1, 0, 0) }, uZ: { value: V(0, 0, 1) }, uT: { value: .01 }, uEye: { value: V(0, 9, 0) }, uPull: { value: .01 },
+      uOn: { value: 0 }, uRed: { value: new THREE.Color('#ff2d1f') }, uGrey: { value: new THREE.Color('#aab3bd') } },
+    // drawn at ground level; its depth alone is pulled toward the eye by the height the (exaggerated) clouds and mountains
+    // can reach, so they don't bury it, while a satellite in front of it still covers it. Nothing beyond the horizon.
+    vertexShader: `uniform vec3 uC,uX,uZ,uEye;uniform float uT,uPull;varying vec2 vUv;varying float vVis;
+      void main(){vUv=position.xy;vec3 p=normalize(uC+uX*(position.x*uT)+uZ*(position.y*uT))*1.003;vVis=dot(p,uEye)-1.006;
+        vec4 mv=modelViewMatrix*vec4(p,1.),c=projectionMatrix*mv,n=projectionMatrix*vec4(mv.xyz*max(.25,1.-uPull/length(mv.xyz)),1.);
+        gl_Position=vec4(c.xy,n.z/n.w*c.w,c.w);}`,
+    fragmentShader: `uniform vec3 uRed,uGrey;uniform float uOn;varying vec2 vUv;varying float vVis;
+      void main(){if(vVis<0.)discard;vec2 a=abs(vUv),w=max(vec2(.07),1.6*fwidth(vUv));
+        float e=max(smoothstep(1.-w.x,1.-w.x*.55,a.x),smoothstep(1.-w.y,1.-w.y*.55,a.y)),al=mix(uOn*.3,mix(.8,.97,uOn),e);
+        if(al<.01)discard;gl_FragColor=vec4(mix(uGrey,uRed,uOn),al);}` });
+  for (const s of SAT.list) {
+    if (!SWATH[s.c.kind] || !s.rec) continue;
+    s.box = new THREE.Mesh(new THREE.PlaneGeometry(2, 2, 14, 14), boxMat()); s.box.frustumCulled = false; s.box.renderOrder = 2.5; s.box.visible = false; satG.add(s.box);
+    s.box.material.uniforms.uT.value = Math.tan(SWATH[s.c.kind] / 2 / 6371); s.seen = false;
+    const im = $('sm' + s.c.id); s.mask = null;
+    if (im) { const go = () => { try { const c = document.createElement('canvas'); c.width = MW; c.height = MH; const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(im, 0, 0, MW, MH); const d = g.getImageData(0, 0, MW, MH).data, m = new Uint8Array(MW * MH); for (let i = 0; i < m.length; i++) m[i] = d[4 * i]; s.mask = m; } catch (e) {} };
+      if (im.complete && im.naturalWidth) go(); else im.addEventListener('load', go, { once: true }); }
+  }
+  const dataAt = (m, v) => { const l = v.length(), la = Math.asin(v.y / l) / D, lo = Math.atan2(-v.z, v.x) / D;
+    return m[Math.min(MH - 1, Math.max(0, Math.floor((90 - la) / 180 * MH))) * MW + ((Math.floor((lo + 180) / 360 * MW) % MW) + MW) % MW]; };
+  const updBox = (s, ms, S) => {               // s.X, s.Y, s.Z are this frame's; S = how much the globe is scaled in the scene
+    const u = s.box.material.uniforms, t = u.uT.value; u.uC.value.copy(s.Y); u.uX.value.copy(s.X); u.uZ.value.copy(s.Z); u.uEye.value.copy(eL);
+    u.uPull.value = (.0015 + .0032 * (U ? U.uExag.value : 1)) * S;
+    let sum = 0;                               // these imagers record reflected sunlight: nothing at night, whatever a whole-day picture holds there
+    if (s.mask && ms >= DAY0 && ms < DAY0 + 864e5 && (!U || s.Y.dot(U.uSun.value) > -.05)) for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) sum += dataAt(s.mask, bv.copy(s.Y).addScaledVector(s.X, i * .4 * t).addScaledVector(s.Z, j * .4 * t));
+    s.seen = sum / (25 * 255) >= .2; u.uOn.value = s.seen ? 1 : 0;
+  };
+  const boxTxt = s => !s.box ? '' : `Box under it: what its imager sees now, about ${SWATH[s.c.kind].toLocaleString('en-US')} km across. ` +
+    (s.seen ? 'Red: its picture of that day has data here.' : s.mask ? 'Grey outline: no data in its picture here (open sea, night, a gap, or another day).' : 'Grey outline: this page has no picture from it.');
   SAT.select = s => {
     SAT.sel = s || null; ribNext.visible = ribPast.visible = !!(s && s.rec); if (s) SAT.pic.on = true; SAT.showPic(SAT.sel);
     for (const o of SAT.list) o.lab.material.opacity = !s || o === s ? 1 : .55;
@@ -1991,6 +2052,8 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
   SAT.frame = () => {
     if (!SAT.on) return;
     const ms = SAT.now(), xr = !!XR.session, s0 = SAT.riding;
+    if (s0 && !xr) {                           // zoomed far out from the satellite you ride: a nearer near plane would make the ground flicker
+      const nr = Math.max(RIDE * .2, cam.position.length() * .02); if (Math.abs(nr - cam.near) > cam.near * .05) { cam.near = nr; cam.updateProjectionMatrix(); } }
     if (s0) {                                  // riding: turn and move the globe so the satellite sits at the anchor, level, flying forward
       satPos(s0, ms, s0.p); basis(s0, ms);
       qB.setFromRotationMatrix(m4.makeBasis(s0.X, s0.Y, s0.Z)).invert();
@@ -2003,9 +2066,9 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     if (U) satSun.position.copy(U.uSun.value).transformDirection(world.matrixWorld).multiplyScalar(50); else satSun.position.set(30, 20, 30);
     let rebuilt = 0;
     for (const s of SAT.list) {
-      const ok = !!satPos(s, ms, s.p); s.model.visible = s.lab.visible = s.nadir.visible = ok; s.past.visible = s.next.visible = ok && !!s.rec; if (!ok) continue;
-      basis(s, ms); const dist = eL.distanceTo(s.p);
-      s.size = s === s0 ? (xr ? RIDE_XR : RIDE) : Math.min(.13, Math.max(.012, dist * .04));
+      const ok = !!satPos(s, ms, s.p); s.model.visible = s.lab.visible = s.nadir.visible = ok; s.past.visible = s.next.visible = ok && !!s.rec; if (s.box) s.box.visible = ok; if (!ok) continue;
+      basis(s, ms); const dist = eL.distanceTo(s.p); if (s.box) updBox(s, ms, holder.scale.x);
+      s.size = s === s0 ? (xr ? RIDE_XR : Math.max(RIDE, Math.min(.13, dist * .04))) : Math.min(.13, Math.max(.012, dist * .04));
       s.model.position.copy(s.p); s.model.quaternion.setFromRotationMatrix(m4.makeBasis(s.X, s.Y, s.Z)); s.model.scale.setScalar(s.size);
       const lh = s === s0 ? s.size * .13 : Math.max(.016, dist * .02);
       s.lab.position.copy(s.p).addScaledVector(s.Y, s.size * .6); s.lab.scale.set(lh * s.lab.userData.asp, lh, 1);
@@ -2079,7 +2142,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     g.fillStyle = 'rgba(8,16,30,.94)'; g.strokeStyle = s.c.color; g.lineWidth = 5; g.beginPath(); g.roundRect(3, 3, 1018, h - 3, 30); g.fill(); g.stroke();
     body(true); ctex.needsUpdate = true;
   }
-  function cardLive() { const s = SAT.card.s; if (!s) return; $('scl').textContent = liveTxt(s); if (cardMesh.visible) drawCardXR(); }
+  function cardLive() { const s = SAT.card.s; if (!s) return; $('scl').textContent = liveTxt(s); $('scb').hidden = !s.box; $('scb').textContent = boxTxt(s); if (cardMesh.visible) drawCardXR(); }
   SAT.showCard = s => {
     SAT.card.s = s; SAT.card.t = 0;
     card.querySelector('h2').textContent = s.c.name; card.style.setProperty('--sc', s.c.color);
@@ -2097,7 +2160,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
   SAT.cardHit = (o, d) => { if (!cardMesh.visible) return false; rc.set(o, d); if (!rc.intersectObject(cardMesh, false).length) return false; SAT.hideCard(); return true; };
   $('scx').addEventListener('click', () => SAT.hideCard());
   SAT.ride = s => {
-    if (!s) return; if (SAT.riding === s) { SAT.showCard(s); return; } if (SAT.riding) SAT.leave();
+    if (!s) return; if (SAT.riding === s) { SAT.leave(); return; } if (SAT.riding) SAT.leave();   // twice on the one you ride: leave it
     if (ANIM && AN.playing) AN.toggle();        // the animation timeline runs at hours per second, far too fast to ride along
     satPos(s, SAT.now(), s.p);                  // (its position now, even if it hasn't been drawn yet)
     const xr = !!XR.session; SAT.riding = s; SAT.yaw = new THREE.Quaternion(); SAT.anchor = V(); SAT.select(s);
@@ -2111,24 +2174,24 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
       // geostationary: the Earth is 36,000 km below and only 17 degrees across, so look down past the satellite at it, and keep
       // the camera above the satellite while you turn around it (the Earth stays in view); scroll out to see all of it
       const high = s.p.length() > 2;
-      ctl.minDistance = RIDE * 1.5; ctl.maxDistance = high ? 4 : 1.2; cam.near = RIDE * .2; cam.updateProjectionMatrix();
+      ctl.minDistance = RIDE * 1.5; ctl.maxDistance = (s.p.length() + SAT.far) * 1.6; cam.near = RIDE * .2; cam.updateProjectionMatrix();   // out past the furthest satellite
       if (high) { ctl.maxPolarAngle = .2; cam.position.set(RIDE * .45, RIDE * 5.4, RIDE * .8); } else cam.position.set(RIDE * 1.2, RIDE * 1.5, RIDE * 4.2);
       ctl.update();
     }
     // seen from orbit, cloud tops and mountains drawn 20x too tall would reach the satellite: show heights true to scale while riding
     const ex = $('oExag'); SAT.save.exag = ex.value; if (+ex.value !== +ex.min) { ex.value = ex.min; ex.dispatchEvent(new Event('input')); }
-    $('leave').textContent = `← Leave ${s.c.name}`; $('leave').hidden = xr; SAT.frame(); SAT.showCard(s);
+    $('leave').textContent = `← Leave ${s.c.name}`; $('leave').title = 'Esc, or double-click the satellite, does the same'; $('leave').hidden = xr; SAT.frame(); SAT.showCard(s);
   };
   SAT.leave = () => {
     const sv = SAT.save; if (!SAT.riding) return; SAT.riding = null; $('leave').hidden = true; SAT.hideCard();
     const ex = $('oExag'); if (ex.value !== sv.exag) { ex.value = sv.exag; ex.dispatchEvent(new Event('input')); }
     if (sv.xr) { cam.near = sv.near; cam.far = sv.far; holder.scale.setScalar(XR.scale); XR.placed = false; }
     else { holder.position.set(0, 0, 0); holder.quaternion.identity(); holder.scale.setScalar(1);
-      ctl.minDistance = sv.min; ctl.maxDistance = sv.max; ctl.maxPolarAngle = sv.pol; cam.near = sv.near; cam.updateProjectionMatrix(); cam.position.copy(sv.pos); ctl.update(); }
+      ctl.minDistance = sv.min; ctl.maxDistance = zoomMax(); ctl.maxPolarAngle = sv.pol; cam.near = sv.near; cam.updateProjectionMatrix(); cam.position.copy(sv.pos); ctl.update(); }
     if (panel.visible) drawPanel();
   };
-  // a quick pinch or trigger pull in VR: once on a satellite selects it, twice within 0.8 s rides it (once more on the one you
-  // ride brings its card back); twice in empty space while riding leaves
+  // a quick pinch or trigger pull in VR: once on a satellite selects it, twice within 0.8 s rides it. On the one you ride:
+  // once brings its card back, twice leaves it; twice in empty space while riding leaves too
   SAT.pick = (o, d) => {
     if (!SAT.on) return false; const s = SAT.hit(o, d), now = performance.now(), twice = SAT.last && SAT.last.s === s && now - SAT.last.t < 800;
     if (!s && !SAT.riding) return false;
@@ -2154,7 +2217,8 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
   addEventListener('keydown', e => { if (e.key === 'Escape') { if (SAT.riding) SAT.leave(); else if (SAT.card.s) SAT.hideCard(); else SAT.select(null); } });
   const satSync = () => { SAT.on = $('oSat').checked; satG.visible = SAT.on; if (!SAT.on) { SAT.leave(); SAT.select(null); } if (panel.visible) drawPanel(); };
   $('oSat').closest('label').hidden = false; $('oSat').addEventListener('change', satSync);
-  $('oSat').closest('label').title = 'Paths and positions of ' + SAT.list.map(s => s.c.name).join(', ') + '. Click one to select it, double-click to go there.';
+  $('oSat').closest('label').title = 'Paths and positions of ' + SAT.list.map(s => s.c.name).join(', ') + '. Click one to select it, double-click to go there, double-click it again to leave.';
+  SAT.far = Math.max(...SAT.list.map(s => s.fixed || s.period > 72e6 ? GEO_R : satPos(s, when.getTime(), bv) ? bv.length() : 1.2)); ctl.maxDistance = zoomMax();
   satSync();
 }
 window.globe = { SAT, satG, XR, holder, world, panel, BTN, drawPanel, timeSet, SL, TS, AN, sky, zen, starPoint, pickStarXR, cam, ctl, U, FPS, XQ, shells, fpsMesh, BENCH, runBench, benchMesh, hovMesh, r, get clouds() { return clouds; }, get cloudsLite() { return cloudsLite; }, get cloudsXR() { return cloudsXR; }, noiseTex1 };   // handle for debugging in the headset's console

@@ -73,7 +73,7 @@ The stylized page (`--stylized`, `docs/izmir_stylized.html`) has a simpler top r
 clouds are two smooth spheres with no relief and no 3D-texture reads, the lightest option for a Quest 2.
 
 Satellites (button on the panel): point at a satellite and pinch or pull the trigger twice to go there. The Earth is then
-120 m in radius around you, with the satellite 2 m ahead; the Face *city* button reads Leave, and two pinches in empty space also
+120 m in radius around you, with the satellite 2 m ahead; a red **Leave satellite** button appears on the panel (the Face *city* button also reads Leave), and two pinches on the satellite itself or in empty space also
 bring you back.
 
 Performance in VR:
