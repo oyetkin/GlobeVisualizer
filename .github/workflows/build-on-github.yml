@@ -1,0 +1,27 @@
+# Runs ci/job.sh on GitHub's servers (which can reach the satellite and weather data) whenever that file changes on this
+# branch, and keeps whatever the job writes to ci_out/ as a downloadable result for 7 days.
+name: Build on GitHub
+on:
+  push:
+    branches: [satellites]
+    paths: ['ci/job.sh']
+permissions:
+  contents: read
+jobs:
+  job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: bash ci/job.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ci-out
+          path: ci_out/
+          retention-days: 7
