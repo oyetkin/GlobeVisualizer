@@ -21,6 +21,8 @@
 #       --strict        stop if any time fails to build (default: leave it out with a warning, e.g. when the
 #                       newest data is not published yet)
 #       --offline, --no-goes-imagery, --no-official   passed to build_globe.py
+#       --no-satellites     leave the satellites (ISS, Landsat 8 and 9, Sentinel-2) out of the page
+#       --tle FILE          take their orbital elements from this file first (see package_globe_v2.sh --help)
 #   Anything after -- goes to package_globe_v2.sh, e.g.  -- --terrain-on --exag 30 --stars-off
 # Frames are built into frames_w<WIDTH>/globe_<stamp>/ (kept, so a later run reuses them).
 # Examples:
@@ -30,7 +32,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CITY="Dallas"; HOURS=6; STEP=60; END=""; WIDTH=2048; JOBS=1; OUT=""; STRICT=0
-BOPTS=(); POPTS=()
+BOPTS=(); POPTS=(); PFIRST=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -c|--city) CITY="$2"; shift 2;;
@@ -42,8 +44,10 @@ while [[ $# -gt 0 ]]; do
     -o|--out) OUT="$2"; shift 2;;
     --strict) STRICT=1; shift;;
     --offline|--no-goes-imagery|--no-official) BOPTS+=("$1"); shift;;
+    --no-satellites|--no-satellite) PFIRST+=(--no-satellites); shift;;
+    --tle) PFIRST+=(--tle "$2"); shift 2;;
     --) shift; POPTS=("$@"); break;;
-    -h|--help) sed -n '2,33p' "$0"; exit 0;;
+    -h|--help) sed -n '2,31p' "$0"; exit 0;;
     *) echo "unknown option: $1 (try --help)" >&2; exit 2;;
   esac
 done
@@ -113,4 +117,4 @@ if [[ $FAILED -gt 0 && $STRICT -eq 1 ]]; then echo ">> stopping (--strict): $FAI
 [[ ${#TEXTURES[@]} -ge 2 ]] || { echo ">> need at least two built times for an animation, got ${#TEXTURES[@]}" >&2; exit 1; }
 [[ $FAILED -eq 0 ]] || echo ">> leaving out $FAILED time(s); animating ${#TEXTURES[@]}"
 
-exec "$HERE/package_globe_v2.sh" --animate -c "$CITY" -w "$WIDTH" ${OUT:+-o "$OUT"} ${POPTS[@]+"${POPTS[@]}"} "${TEXTURES[@]}"
+exec "$HERE/package_globe_v2.sh" --animate -c "$CITY" -w "$WIDTH" ${OUT:+-o "$OUT"} ${PFIRST[@]+"${PFIRST[@]}"} ${POPTS[@]+"${POPTS[@]}"} "${TEXTURES[@]}"

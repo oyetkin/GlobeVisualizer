@@ -73,10 +73,18 @@ panel's Leave button, or two pinches in empty space.
 
 Positions come from orbital elements (TLEs) run through the standard SGP4 model
 ([satellite.js](https://github.com/shashwatak/satellite-js), MIT, in `vendor/`). `satellites.py` looks the elements up when the
-page is built: CelesTrak for the last two weeks, the IAU CPS SatChecker service for earlier dates, Space-Track if
-`SPACETRACK_USER` / `SPACETRACK_PASS` are set; answers are kept in `cache/tle/`. A satellite whose nearest elements are too
-far from the picture's time is left out, and so is one not yet launched. `./satellites.py --time 2024-07-24T09:00Z` shows
-what would be used. To add satellites, edit the list at the top of `satellites.py`.
+page is built, with no account and nothing to install: CelesTrak for the last two weeks; for earlier dates the IAU CPS
+SatChecker service, then Space-Track if `SPACETRACK_USER` / `SPACETRACK_PASS` are set, then copies of CelesTrak's lists kept
+by the Internet Archive. Answers are kept in `cache/tle/`. A satellite whose nearest elements are too far from the picture's
+time is left out, and so is one not yet launched. If no source answers, the page is simply built without satellites;
+`--no-satellites` skips the lookup, and `--tle FILE` uses your own element sets. `./satellites.py --time 2024-07-24T09:00Z`
+shows what would be used. To add satellites, edit the list at the top of `satellites.py`.
+
+How exact the positions are depends on how close in time the elements are to the picture; the build prints this for each
+satellite. Elements from the same day are good to a few kilometres. The Internet Archive only saves the lists every few
+days to weeks, so its elements can be two weeks off, and positions then drift along the path by tens of kilometres
+(more if the satellite adjusted its orbit in between). The İzmir example pages were built from
+[`docs/izmir_orbits.txt`](docs/izmir_orbits.txt): ISS elements 1.2 days from the picture, the others about 14 days.
 
 ## Cloud rendering experiments
 

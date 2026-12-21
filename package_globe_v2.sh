@@ -32,8 +32,9 @@
 #                         measured cloud-top height. No relief, no terrain data, no soft-cloud data; light enough for
 #                         a Quest 2 at full frame rate. Default output name ends in _stylized.html
 #       --no-satellites   leave out the satellites (ISS, Landsat 8 and 9, Sentinel-2). By default satellites.py looks up their
-#                         orbital elements for the time of the picture (CelesTrak, or SatChecker for past dates) and the
-#                         page gets a Satellites switch: paths, simple 3D models, double-click one to go there
+#                         orbital elements for the time of the picture (CelesTrak; for past dates SatChecker, then the Internet
+#                         Archive) and the page gets a Satellites switch: paths, simple 3D models, double-click one to go there.
+#                         If no source answers, the page is built without them. --no-satellite works too
 #       --tle FILE        take the orbital elements from this text file (two- or three-line element sets) first
 #       --hard-clouds     skip the display softening of the clouds (rounded tops, baked cloud self-shadow and
 #                         folds); by default it is baked in and the page has a 'Soft clouds' checkbox
@@ -72,7 +73,7 @@ while [[ $# -gt 0 ]]; do
     --terrain-on) TERRAIN_ON=1; shift;;
     --hard-clouds) SOFT=0; shift;;
     --stylized) STYL=1; SOFT=0; DEM=none; shift;;
-    --no-satellites) SATS=0; shift;;
+    --no-satellites|--no-satellite) SATS=0; shift;;
     --tle) TLE="$2"; shift 2;;
     --animate) ANIM=1; shift;;
     --depth-on) DEPTH_ON=1; shift;;
@@ -81,7 +82,7 @@ while [[ $# -gt 0 ]]; do
     -w|--width) WIDTH="$2"; shift 2;;
     -q|--quality) QUALITY="$2"; shift 2;;
     -b|--build) shift; DOBUILD=1; BUILD=("$@"); break;;
-    -h|--help) sed -n '2,56p' "$0"; exit 0;;
+    -h|--help) sed -n '2,53p' "$0"; exit 0;;
     *) TEX="$1"; FRAMES+=("$1"); shift;;
   esac
 done
@@ -464,7 +465,7 @@ if os.environ.get("GLOBE_SATS") != "0" and (iso or frames_cfg):
         ts = [_dt.datetime.strptime(f["iso"], "%Y-%m-%dT%H:%M:%SZ") for f in frames_cfg] if frames_cfg else [_dt.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")]
         mid = (ts[0] + (ts[-1] - ts[0]) / 2).replace(tzinfo=_dt.timezone.utc)
         sats = satellites.get_tles(mid, os.environ.get("GLOBE_CACHE") or Path(os.environ["GLOBE_KIT"]) / "cache", os.environ.get("GLOBE_TLE") or None)
-        print(">> satellites: " + (", ".join(f"{s_['name']} ({s_['src']})" for s_ in sats) or "none found; the page is built without them"))
+        print(">> satellites: " + (", ".join(f"{s_['name']} ({s_['src']}, {s_['age_days']:.1f} days from the picture)" for s_ in sats) or "none found; the page is built without them"))
     except Exception as e:
         print(f">> satellites: skipped ({e})")
 cfg["sats"] = sats

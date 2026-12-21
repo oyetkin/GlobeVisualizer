@@ -12,12 +12,15 @@ Where the elements come from, first one that works:
      (the satellites in the list below are picked out)
   2. cache/tle/ (or $GLOBE_CACHE/tle): an earlier answer for the same hour
   3. CelesTrak (celestrak.org), when the moment is within 14 days of now: current elements, no account needed
-  4. IAU CPS SatChecker (satchecker.cps.iau.org): the element set nearest in time, back to past years, no account needed
+  4. IAU CPS SatChecker (satchecker.cps.iau.org): the element set nearest in time, back to October 2023, no account needed
   5. Space-Track (space-track.org), if SPACETRACK_USER and SPACETRACK_PASS are set: the official history
+  6. the Internet Archive (web.archive.org): CelesTrak's public lists as they were saved nearest to that moment, no
+     account needed. The Archive saves them every few days to weeks, so these elements can be that far from the moment;
+     the positions drawn are then less exact (typically tens of kilometres along the path after two weeks)
 A satellite is left out when its nearest element set is too old for that moment (ISS: 10 days; the others: 45 days),
-or when it was not yet in orbit.
+or when it was not yet in orbit. No source answering is never an error: the page is then built without satellites.
 """
-import argparse, datetime as dt, json, os, pathlib, ssl, sys, urllib.error, urllib.parse, urllib.request
+import argparse, datetime as dt, json, os, pathlib, ssl, sys, time, urllib.error, urllib.parse, urllib.request
 
 UTC = dt.timezone.utc
 # kind picks the 3D model in the page; colours are the path colours
@@ -89,8 +92,26 @@ def from_satchecker(ids, when, say):
         try:
             ans = json.loads(http(f"https://satchecker.cps.iau.org/tools/get-nearest-tle/?id={i}&id_type=catalog&epoch={jd(when):.5f}"))
             got.update(parse_tles("\n".join(walk(ans))))
-        except Exception as e: say(f"   SatChecker, {i}: {e}")
+        except Exception as e:
+            say(f"   SatChecker, {i}: {e}")
+            if not (isinstance(e, urllib.error.HTTPError) and e.code < 500): say("   SatChecker is not answering, moving on"); break
     return got
+
+
+def from_archive(ids, when, say):
+    got, stamp, tried = {}, f"{when:%Y%m%d%H%M%S}", 0
+    lists = [f"https://celestrak.org/NORAD/elements/{u}" for g in ("stations", "resource") for u in (f"gp.php?GROUP={g}&FORMAT=tle", f"{g}.txt")]
+    extra = [f"https://celestrak.org/NORAD/elements/{u}" for u in ("gp.php?GROUP=active&FORMAT=tle", "active.txt")]     # every active satellite: big
+    for n, page in enumerate(lists + extra):
+        if n >= len(lists) and all(i in got for i in ids): break
+        try:
+            if tried: time.sleep(1)                     # be gentle with the Archive
+            tried += 1
+            for k, v in parse_tles(http(f"https://web.archive.org/web/{stamp}id_/{page}", timeout=60)).items(): got.setdefault(k, []).extend(v)
+        except Exception as e:
+            say(f"   Internet Archive, {page.rsplit('/', 1)[1]}: {e}")
+            if not isinstance(e, urllib.error.HTTPError): break          # not reachable at all
+    return {i: got[i] for i in ids if i in got}
 
 
 def from_spacetrack(ids, when, say):
@@ -124,7 +145,8 @@ def get_tles(when, cache_dir=None, tle_file=None, verbose=True):
             for r in json.loads(cache.read_text()): take({r["id"]: [(r["l1"], r["l2"])]}, r.get("src", "cache"))
         except Exception: pass
     recent = abs((dt.datetime.now(UTC) - when).total_seconds()) < 14 * 86400
-    for name, fn in ([("CelesTrak", from_celestrak)] if recent else []) + [("SatChecker", from_satchecker), ("Space-Track", from_spacetrack)]:
+    for name, fn in ([("CelesTrak", from_celestrak)] if recent else []) + [("SatChecker", from_satchecker), ("Space-Track", from_spacetrack),
+                                                                              ("CelesTrak list kept by the Internet Archive", from_archive)]:
         if not missing(): break
         take(fn(missing(), when, say), name)
     out = []

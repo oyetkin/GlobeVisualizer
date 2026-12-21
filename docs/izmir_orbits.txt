@@ -1,0 +1,49 @@
+Orbit lookup for 2024-07-24 09:00 UTC, run 2026-12-21 02:18 UTC
+1. SatChecker (IAU), element set nearest to that moment
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=25544&id_type=catalog&epoch=2460515.87500
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=39084&id_type=catalog&epoch=2460515.87500
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=49260&id_type=catalog&epoch=2460515.87500
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=40697&id_type=catalog&epoch=2460515.87500
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=42063&id_type=catalog&epoch=2460515.87500
+   waiting 20 seconds, then one more try
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=25544&id_type=catalog&epoch=2460515.87500
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=39084&id_type=catalog&epoch=2460515.87500
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=49260&id_type=catalog&epoch=2460515.87500
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=40697&id_type=catalog&epoch=2460515.87500
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-nearest-tle/?id=42063&id_type=catalog&epoch=2460515.87500
+2. SatChecker, all element sets of the days around that moment
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=25544&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=39084&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=49260&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=40697&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
+   no answer (HTTP Error 503: Service Temporarily Unavailable): https://satchecker.cps.iau.org/tools/get-tle-data/?id=42063&id_type=catalog&start_date_jd=2460512.88&end_date_jd=2460518.88
+3. Internet Archive copies of CelesTrak's lists from around that date
+   ok, 4032 characters: https://web.archive.org/web/20240724090000id_/https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle
+   ok, 27216 characters: https://web.archive.org/web/20240724090000id_/https://celestrak.org/NORAD/elements/gp.php?GROUP=resource&FORMAT=tle
+   ok, 4032 characters: https://web.archive.org/web/20240724090000id_/https://celestrak.org/NORAD/elements/stations.txt
+   ok, 27216 characters: https://web.archive.org/web/20240724090000id_/https://celestrak.org/NORAD/elements/resource.txt
+
+RESULT
+   ISS          elements of 2024-07-25 12:50 UTC, 1.2 days away; from CelesTrak list kept by the Internet Archive
+   Landsat 8    elements of 2024-08-07 03:47 UTC, 13.8 days away; from CelesTrak list kept by the Internet Archive
+   Landsat 9    elements of 2024-08-07 02:58 UTC, 13.7 days away; from CelesTrak list kept by the Internet Archive
+   Sentinel-2A  elements of 2024-08-07 01:57 UTC, 13.7 days away; from CelesTrak list kept by the Internet Archive
+   Sentinel-2B  elements of 2024-08-07 02:47 UTC, 13.7 days away; from CelesTrak list kept by the Internet Archive
+   5 of 5 satellites
+
+ELEMENT SETS
+ISS
+1 25544U 98067A   24207.53515204  .00018048  00000+0  32004-3 0  9992
+2 25544  51.6402 125.3486 0010184 105.3769  81.3452 15.50259883464490
+Landsat 8
+1 39084U 13008A   24220.15801787  .00000867  00000+0  20248-3 0  9992
+2 39084  98.2263 289.1451 0001458 108.7709 251.3647 14.57129325610831
+Landsat 9
+1 49260U 21088A   24220.12366449  .00000871  00000+0  20329-3 0  9999
+2 49260  98.2292 289.0880 0001353  89.2937 270.8416 14.57114256152103
+Sentinel-2A
+1 40697U 15028A   24220.08165399  .00000301  00000+0  13154-3 0  9993
+2 40697  98.5665 293.6221 0001124  95.7768 264.3543 14.30824340476623
+Sentinel-2B
+1 42063U 17013A   24220.11663814  .00000302  00000+0  13190-3 0  9998
+2 42063  98.5671 293.6545 0001181  93.4768 266.6550 14.30810756387547
