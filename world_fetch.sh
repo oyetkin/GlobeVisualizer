@@ -61,7 +61,23 @@ for f in build_globe.py satellites.py sat_images.py cities.py; do [[ -f "$KIT/$f
 if [[ $PUBLISH -eq 1 ]]; then command -v gh >/dev/null || die "--publish needs the GitHub tool 'gh' (https://cli.github.com)"; fi
 
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
-TMP="$(mktemp -d "$OUT/.fetch.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d "$OUT/.fetch.XXXXXX")"; D=""
+# With --publish, a small note status_<name>.txt on the release says "running", "done" or "failed" (with the ends of the
+# logs), so whoever waits for the pack can tell without opening GitHub's pages.
+status() {   # $1 = running | done | failed, $2 = more lines
+  [[ $PUBLISH -eq 1 && -n "$NAME" ]] || return 0
+  { echo "$1"; echo "name: $NAME"; echo "at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    [[ -z "${GITHUB_RUN_ID:-}" ]] || echo "run: ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-}/actions/runs/$GITHUB_RUN_ID"
+    [[ -z "${2:-}" ]] || printf '%s\n' "$2"; } > "$TMP/status_$NAME.txt"
+  if ( cd "$KIT" && gh release upload "$TAG" "$TMP/status_$NAME.txt" --clobber ) >/dev/null 2>&1; then : > "$OUT/.status_written"
+  else echo "   (could not publish the status note)" >&2; fi
+}
+finish() {
+  rc=$?
+  if [[ $rc -ne 0 && -n "$D" ]]; then status failed "$(tail -n 6 "$D"/logs/*.txt 2>/dev/null | tail -n 60)" || true; fi
+  rm -rf "$TMP"; exit $rc
+}
+trap finish EXIT
 
 # ---- the plan: which UTC moments, for which place, under which name
 WORLD_KIT_DIR="$KIT" "$PY" - "$CITY" "$LOCAL" "$UTC" "$HOURS" "$STEP" "$WIDTH" "$NAME" "$TMP/plan.json" <<'PY'
@@ -103,6 +119,12 @@ NAME="$(plan name)"; WIDTH="$(plan width)"; TIMES="$(plan times)"; ORBT="$(plan 
 N=$(printf '%s\n' "$TIMES" | grep -c .); LAST="$(printf '%s\n' "$TIMES" | tail -1)"
 D="$TMP/$NAME"; mkdir -p "$D/logs"
 if [[ $RAW -eq 1 ]]; then export GLOBE_CACHE="$TMP/cache"; mkdir -p "$GLOBE_CACHE"; fi   # a cache of its own, so the raw pack holds exactly this world
+if [[ $PUBLISH -eq 1 ]]; then
+  ( cd "$KIT"; gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest=false --title "World data packs" \
+      --notes "Data packs made by world_fetch.sh (run by a person: Actions > Fetch world data). Each holds the downloaded and prepared data for one globe; world_get.sh unpacks one. status_<name>.txt says how a fetch went. Safe to delete old ones." >/dev/null 2>&1 \
+      || gh release view "$TAG" >/dev/null ) || { echo "world_fetch: could not find or make the release '$TAG'" >&2; exit 1; }
+  status running "times: $(printf '%s\n' "$TIMES" | head -1) .. $LAST UTC, $WIDTH px"
+fi
 echo ">> world '$NAME': $N satellite time(s), $(printf '%s\n' "$TIMES" | head -1) .. $LAST UTC, $WIDTH px"
 
 # ---- 1. the globe(s): imagery, clouds, day map, city lights
@@ -166,8 +188,6 @@ fi
 # ---- 5. publish to the repository's "worlds" release (optional)
 if [[ $PUBLISH -eq 1 ]]; then
   cd "$KIT"
-  gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --latest=false --title "World data packs" \
-    --notes "Data packs made by world_fetch.sh (run by a person: Actions > Fetch world data). Each holds the downloaded and prepared data for one globe; world_get.sh unpacks one. Listed in worlds_index.tsv. Safe to delete old ones."
   gh release upload "$TAG" "${FILES[@]}" --clobber
   IDX="$TMP/worlds_index.tsv"; : > "$IDX.old"
   gh release download "$TAG" -p worlds_index.tsv -O "$IDX.old" --clobber >/dev/null 2>&1 || : > "$IDX.old"
@@ -175,6 +195,7 @@ if [[ $PUBLISH -eq 1 ]]; then
   names=""; for p in "${FILES[@]}"; do names="$names${names:+,}$(basename "$p")"; done
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$NAME" "$(date -u +%Y-%m-%dT%H:%MZ)" "$(printf '%s\n' "$TIMES" | head -1)" "$LAST" "$OK" "$WIDTH" "$names" >> "$IDX"
   gh release upload "$TAG" "$IDX" --clobber
+  status done "times built: $OK of $N; orbital elements: $SATS; satellites' pictures: $IMGS; files: $names"
   echo ">> published to release '$TAG' as: $NAME"
 fi
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

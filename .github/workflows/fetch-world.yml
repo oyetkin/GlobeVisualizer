@@ -6,6 +6,8 @@
 # satellites.py and sat_images.py (NOAA open data on AWS, NASA GIBS, CelesTrak, IAU SatChecker, Internet
 # Archive, OpenStreetMap for unlisted cities).
 name: Fetch world data
+# The defaults below are filled in (by whoever asks for the data) with the next world wanted, so that pressing
+# Run workflow twice is enough. Look them over in the form before you press.
 on:
   workflow_dispatch:
     inputs:
@@ -16,7 +18,7 @@ on:
       when:
         description: 'Moment of the picture, LOCAL time in the city: "YYYY-MM-DD HH:MM". Or: latest'
         required: true
-        default: "latest"
+        default: "2025-08-21 10:00"
       hours:
         description: "Animation: hours before that moment to include (0 = one still picture)"
         required: true
@@ -30,13 +32,16 @@ on:
         type: choice
         options: ["auto", "8192", "4096", "2048"]
         default: "auto"
+      name:
+        description: "Name of the pack (empty = <city>_<time>_w<width>)"
+        required: false
+        default: "hampton_first_run"
       raw:
         description: "Also keep the raw downloads (large; only needed to re-run the build code offline)"
         type: boolean
         default: false
 permissions:
   contents: write            # to add files to the "worlds" release; nothing else
-concurrency: fetch-world     # one at a time (they share worlds_index.tsv)
 jobs:
   fetch:
     runs-on: ubuntu-latest
@@ -60,6 +65,7 @@ jobs:
           IN_STEP: ${{ inputs.step }}
           IN_WIDTH: ${{ inputs.width }}
           IN_RAW: ${{ inputs.raw }}
+          IN_NAME: ${{ inputs.name }}
           SPACETRACK_USER: ${{ secrets.SPACETRACK_USER }}     # optional; unset = Space-Track is skipped
           SPACETRACK_PASS: ${{ secrets.SPACETRACK_PASS }}
         run: |
@@ -67,7 +73,20 @@ jobs:
           case "$IN_WHEN" in latest|Latest|"") args+=(--latest);; *) args+=(--local "$IN_WHEN");; esac
           [[ "$IN_WIDTH" == auto ]] || args+=(--width "$IN_WIDTH")
           [[ "$IN_RAW" != true ]] || args+=(--raw)
+          [[ -z "$IN_NAME" ]] || args+=(--name "$IN_NAME")
           ./world_fetch.sh "${args[@]}"
+      - name: Say so on the release when it failed before the fetch could
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_NAME: ${{ inputs.name }}
+        run: |
+          if [[ ! -f worlds_out/.status_written && "$IN_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$ ]]; then
+            printf 'failed\nname: %s\nat: %s\nrun: %s\nfailed before or at the start of the fetch; see the run page\n' "$IN_NAME" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "status_$IN_NAME.txt"
+            gh release view worlds >/dev/null 2>&1 || gh release create worlds --latest=false --title "World data packs" --notes "Data packs made by world_fetch.sh."
+            gh release upload worlds "status_$IN_NAME.txt" --clobber
+          fi
       - name: Keep the logs when it fails
         if: failure()
         uses: actions/upload-artifact@v4
