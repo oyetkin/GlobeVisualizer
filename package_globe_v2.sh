@@ -39,6 +39,8 @@
 #                         Archive) and the page gets a Satellites switch: paths, simple 3D models, double-click one to go there.
 #                         If no source answers, the page is built without them. --no-satellite works too
 #       --tle FILE        take the orbital elements from this text file (two- or three-line element sets) first
+#       --no-sat-images   leave out the satellites' own pictures (made by sat_images.py: satimg_<stamp>_*.webp next to the
+#                         texture), which the page shows on the globe when a satellite is selected
 #       --hard-clouds     skip the display softening of the clouds (rounded tops, baked cloud self-shadow and
 #                         folds); by default it is baked in and the page has a 'Soft clouds' checkbox
 #   -t, --title TEXT      caption title   (default from the YYYYMMDDTHHMMZ stamp in the name)
@@ -57,7 +59,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENDOR="$HERE/vendor"; THREE_VER=0.160.0; CEL_VER=0.7.35
-TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1; DEPTH_ON=0; STYL=0; SATS=1; TLE=""; TIME48=1
+TEX=""; OUT=""; TITLE=""; SUB=""; WIDTH=""; QUALITY=88; CITY=""; PIN=""; STAR_R=1.6; STARS_ON=1; TZ_NAME=""; EXAG=20; FLAT=0; CDN=0; DEM=auto; TERRAIN_ON=0; SOFT=1; DEPTH_ON=0; STYL=0; SATS=1; TLE=""; TIME48=1; SATIMG=1
 BUILD=(); DOBUILD=0; ANIM=0; FRAMES=()
 
 while [[ $# -gt 0 ]]; do
@@ -78,6 +80,7 @@ while [[ $# -gt 0 ]]; do
     --stylized) STYL=1; SOFT=0; DEM=none; shift;;
     --no-satellites|--no-satellite) SATS=0; shift;;
     --no-time) TIME48=0; shift;;
+    --no-sat-images) SATIMG=0; shift;;
     --tle) TLE="$2"; shift 2;;
     --animate) ANIM=1; shift;;
     --depth-on) DEPTH_ON=1; shift;;
@@ -165,7 +168,7 @@ fi
 
 STAMP=$(basename "$TEX" | grep -oE '[0-9]{8}T[0-9]{4}Z' || true)
 
-GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" GLOBE_DEPTH_ON="$DEPTH_ON" GLOBE_STYLIZED="$STYL" GLOBE_SATS="$SATS" GLOBE_TLE="$TLE" GLOBE_TIME48="$TIME48" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
+GLOBE_KIT="$HERE" GLOBE_BUILD_RESULT="$GLOBE_RESULT_FILE" GLOBE_DEM="$DEM" GLOBE_TERRAIN_ON="$TERRAIN_ON" GLOBE_SOFT="$SOFT" GLOBE_FRAMES="$GLOBE_FRAMES" GLOBE_DEPTH_ON="$DEPTH_ON" GLOBE_STYLIZED="$STYL" GLOBE_SATS="$SATS" GLOBE_TLE="$TLE" GLOBE_TIME48="$TIME48" GLOBE_SATIMG="$SATIMG" python3 - "$TEX" "$OUT" "$VENDOR" "$STAMP" "$TITLE" "$SUB" "$WIDTH" "$QUALITY" "$CITY" "$PIN" "$STAR_R" "$STARS_ON" "$TZ_NAME" "$EXAG" "$FLAT" "$CDN" <<'PY'
 import base64, datetime as dt, html, io, json, os, re, sys, unicodedata, urllib.parse, urllib.request
 from pathlib import Path
 tex, out, vendor, stamp, title, sub, width, quality, city, pin, star_r, stars_on, tz_name, exag, flat, cdn = sys.argv[1:17]
@@ -508,6 +511,22 @@ if os.environ.get("GLOBE_SATS") != "0" and (iso or frames_cfg):
     except Exception as e:
         print(f">> satellites: skipped ({e})")
 cfg["sats"] = sats
+# the satellites' own pictures (sat_images.py), shown on the globe when one is selected
+sat_imgs = ""
+if sats and os.environ.get("GLOBE_SATIMG") != "0" and stamp and not frames_cfg:
+    ixp = Path(tex).parent / f"satimg_{stamp}.json"
+    if ixp.exists():
+        ix = json.loads(ixp.read_text()); n = 0; tot = 0
+        for s_ in sats:
+            e = ix.get(str(s_["id"]))
+            if not e or not (Path(tex).parent / e["file"]).exists(): continue
+            b = (Path(tex).parent / e["file"]).read_bytes(); tot += len(b); n += 1
+            s_["img"] = {"desc": e["desc"], "source": e["source"]}
+            mime = "image/webp" if e["file"].endswith(".webp") else "image/jpeg"
+            sat_imgs += f'<img id="si{s_["id"]}" hidden alt="" src="data:{mime};base64,{base64.b64encode(b).decode()}">\n'
+        print(f">> satellite pictures: {n} ({tot / 1e6:.1f} MB) from {ixp.name}")
+    else:
+        print(f">> satellite pictures: none ({ixp.name} not found; make them with sat_images.py)")
 sky = (vendor / "sky.json").read_text(encoding="utf-8")
 js = lambda p: "data:text/javascript;base64," + base64.b64encode(p.read_bytes()).decode()
 safe = lambda s: s.replace("</", "<\\/")
@@ -535,6 +554,9 @@ html,body{margin:0;height:100%;background:#02040a;color:#d6e2f0;font:15px/1.5 sy
   border:1px solid var(--sc,#2b4a72);border-left-width:5px;border-radius:12px;padding:10px 14px 12px;font-size:14px;line-height:1.45;color:#d6e2f0}
 #satcard[hidden]{display:none}#satcard h2{margin:0 30px 6px 0;font:700 19px system-ui,sans-serif;color:var(--sc,#fff)}
 #satcard p{margin:0 0 7px}#satcard #scr{color:#ffd27a}#satcard #scl,#satcard #sco{color:#8fa6c0;font-size:12.5px;margin:0}
+#satcard #scp{color:#9fe0ff}#satcard #scp button{min-height:28px;padding:0 10px;margin-left:6px;font-size:13px}
+#picnote{position:fixed;top:120px;left:50%;transform:translateX(-50%);z-index:4;max-width:min(560px,calc(100vw - 24px));background:rgba(8,16,30,.85);
+  border:1px solid #2b4a72;border-radius:10px;padding:5px 12px;font-size:13px;line-height:1.4;color:#cfe3f5;text-align:center;pointer-events:none}#picnote[hidden]{display:none}
 #scx{position:absolute;top:6px;right:6px;min-height:32px;width:32px;padding:0;font-size:20px;line-height:1;background:transparent;color:#8fa6c0}#scx:hover{color:#fff}
 button{background:#163a5e;color:#fff;border:0;border-radius:8px;padding:0 14px;min-height:44px;font:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offset:2px}
@@ -555,7 +577,7 @@ button:focus-visible,input:focus-visible{outline:2px solid #4fb3e8;outline-offse
   #cap h1{font-size:19px;margin-bottom:2px}#cap div{font-size:12.5px;line-height:1.35}
   #cap small{display:block;font-size:10.5px;line-height:1.3;margin-top:2px}
   #anim.t48{top:auto;bottom:118px;left:8px;right:8px;gap:8px;padding:6px 10px}#anim.t48 input{flex:1;width:auto;min-width:0}
-  #satcard{right:8px;left:8px;bottom:8px;width:auto;font-size:13.5px}
+  #satcard{right:8px;left:8px;bottom:8px;width:auto;font-size:13.5px}#picnote{top:112px;font-size:12px}
 }
 #load{position:fixed;inset:0;display:grid;place-items:center;color:#8aa;pointer-events:none}
 #tip,.tlab{position:fixed;pointer-events:none;background:rgba(6,12,24,.92);border:1px solid #2b4a72;border-radius:8px;padding:6px 10px;font-size:14px;line-height:1.35;color:#d6e2f0;white-space:nowrap;transform:translate(14px,-50%);z-index:5}
@@ -567,7 +589,8 @@ body.explore #c{cursor:crosshair}
 <div id="anim" hidden><button id="play" title="Play / pause (space)">❚❚</button><input id="tl" type="range" min="0" max="1000" value="0" aria-label="Time"><span id="tlab"></span><select id="spd" title="Speed"><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
 <div id="fps" hidden></div>
 <button id="leave" hidden></button>
-<div id="satcard" hidden role="dialog" aria-label="About this satellite"><button id="scx" title="Close (Esc)" aria-label="Close">×</button><h2></h2><p id="sci"></p><p id="scr"></p><p id="scl"></p><p id="sco"></p></div>
+<div id="satcard" hidden role="dialog" aria-label="About this satellite"><button id="scx" title="Close (Esc)" aria-label="Close">×</button><h2></h2><p id="sci"></p><p id="scr"></p><p id="scp" hidden></p><p id="scl"></p><p id="sco"></p></div>
+<div id="picnote" hidden></div>
 <div id="ui">
   <div id="btns"><button id="vr" disabled title="Open this page in Meta Quest Browser or Safari on Apple Vision Pro to enter VR">VR: use a headset</button><button id="spin">Spin</button><button id="go"></button><button id="lay" aria-expanded="true" aria-controls="opts">Layers</button></div>
   <div id="opts">
@@ -1229,7 +1252,8 @@ addEventListener('resize', rs); rs(); centreOnCity();
 // from space, the stars hold still and the Earth spins under them), the sun moves (day, night and city lights follow it)
 // and the satellites fly their orbits. The clouds stay as photographed: there are no later pictures of them.
 const TL48 = !!(CFG.time48 && CFG.daynight && U && !ANIM);
-const AN = { playing: !TL48, ms: 0, hold: 0, spd: 1, t0: 0, t1: 0, rate: 0, cap: '', th: 0 };
+// the 48-hour playback starts playing at 48x on a screen (?play=0 in the address: paused) and runs at 1x in VR
+const AN = { playing: !TL48 || new URLSearchParams(location.search).get('play') !== '0', ms: 0, hold: 0, spd: TL48 ? 48 : 1, pageSpd: 48, t0: 0, t1: 0, rate: 0, cap: '', th: 0 };
 // subsolar point (degrees) by the usual low-precision formulas; used for its change from the picture's moment
 function subsolar(ms) {
   const d = (ms - Date.UTC(2000, 0, 1, 12)) / 864e5, g = (357.529 + .98560028 * d) * D, q = 280.459 + .98564736 * d;
@@ -1253,7 +1277,7 @@ if (ANIM || TL48) {
     AN.rate = gaps[gaps.length >> 1] / 1.5;              // a typical satellite step every 1.5 s at 1x
   } else {
     AN.t0 = AN.ms = when.getTime(); AN.t1 = AN.t0 + 48 * 3600e3; AN.rate = 1000;   // 1x: real time
-    $('spd').innerHTML = [1, 2, 4, 8, 16, 32, 48].map(v => `<option value="${v}"${v === 1 ? ' selected' : ''}>${v}×</option>`).join('');
+    $('spd').innerHTML = [1, 2, 4, 8, 16, 32, 48].map(v => `<option value="${v}"${v === 48 ? ' selected' : ''}>${v}×</option>`).join('');
     $('spd').title = 'Speed, times real time (48× shows a day in half an hour)';
     $('tl').setAttribute('aria-label', 'Time, the 48 hours after the picture'); $('anim').classList.add('t48');
     $('anim').insertAdjacentHTML('afterbegin', '<span id="tname" title="Clouds stay as photographed; the Earth, sun, stars and satellites move">Next 48 h</span>');
@@ -1611,6 +1635,7 @@ function place(tf) {               // globe 1 m ahead at eye level, pinned city 
   panel.visible = true; drawPanel();
 }
 function startXR(s) {
+  if (TL48) { AN.pageSpd = AN.spd; AN.speed(1); }      // real time in the headset
   SAT.leave(); XR.session = s; XR.placed = false; holder.visible = false; hideTip();
   s.addEventListener('end', endXR);
   s.addEventListener('selectstart', onSelStart); s.addEventListener('selectend', onSelEnd);
@@ -1642,6 +1667,7 @@ function precompileXR() {
   clouds.material = kc; clouds.visible = kv; holder.visible = kh; shells.forEach((m, i) => { m.visible = keep[i][0]; m.material = keep[i][1]; });
 }
 function endXR() {
+  if (TL48) AN.speed(AN.pageSpd);
   SAT.leave(); XR.session = null; XR.drags.clear(); XR.pinch = null; XR.hover = null;
   for (const src of [...XR.rays.keys()]) dropRay(src);
   for (const src of [...XR.hands.keys()]) dropHand(src);
@@ -1922,8 +1948,40 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
         sd[2 * i + k] = k ? -1 : 1; } }
     G.position.needsUpdate = G.aNext.needsUpdate = G.aPrev.needsUpdate = G.aSide.needsUpdate = true;
   };
+  // its own picture (sat_images.py), on a sphere just above the ground; black in the picture = nothing there. While a
+  // picture is shown the globe's cloud layer steps aside: the picture has the clouds as that satellite saw them.
+  const picMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+    uniforms: { uTex: { value: null }, uOp: { value: 1 } },
+    vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    fragmentShader: 'uniform sampler2D uTex;uniform float uOp;varying vec2 vUv;void main(){vec3 c=texture2D(uTex,vUv).rgb;float a=smoothstep(.03,.08,max(c.r,max(c.g,c.b)));if(a<.01)discard;gl_FragColor=vec4(c,a*uOp);}' });
+  const picMesh = new THREE.Mesh(new THREE.SphereGeometry(1.0025, 256, 128), picMat); picMesh.visible = false; picMesh.renderOrder = 2; world.add(picMesh);
+  SAT.pic = { s: null, tex: null, on: true, cld: null };
+  const picNote = $('picnote');
+  SAT.showPic = s => {
+    const want = s && s.c.img && SAT.pic.on ? s : null;
+    if (want === SAT.pic.s) return;
+    if (SAT.pic.tex) { SAT.pic.tex.dispose(); SAT.pic.tex = null; }
+    SAT.pic.s = want; picMesh.visible = !!want;
+    const cb = $('oCld');
+    if (want) {
+      const t = TL.load($('si' + want.c.id).src); t.colorSpace = THREE.NoColorSpace; t.wrapS = THREE.RepeatWrapping;
+      t.anisotropy = r.capabilities.getMaxAnisotropy(); SAT.pic.tex = t; picMat.uniforms.uTex.value = t;
+      if (cb && SAT.pic.cld === null) { SAT.pic.cld = cb.checked; if (cb.checked) { cb.checked = false; cb.dispatchEvent(new Event('input')); } }
+      picNote.textContent = `${want.c.img.desc}. ${want.c.img.source}.`; picNote.hidden = !!XR.session;
+    } else {
+      if (cb && SAT.pic.cld !== null) { if (SAT.pic.cld && !cb.checked) { cb.checked = true; cb.dispatchEvent(new Event('input')); } SAT.pic.cld = null; }
+      picNote.hidden = true;
+    }
+    if (SAT.card.s) fillPicLine(SAT.card.s);
+  };
+  const fillPicLine = s => {
+    const p = $('scp'); p.hidden = !s.c.img; if (!s.c.img) return;
+    p.textContent = 'Picture on the globe: ' + s.c.img.desc + '.';
+    const b = document.createElement('button'); b.textContent = SAT.pic.s === s ? 'Hide picture' : 'Show picture';
+    b.onclick = () => { SAT.pic.on = SAT.pic.s !== s; SAT.showPic(SAT.pic.on ? s : null); }; p.append(b);
+  };
   SAT.select = s => {
-    SAT.sel = s || null; ribNext.visible = ribPast.visible = !!(s && s.rec);
+    SAT.sel = s || null; ribNext.visible = ribPast.visible = !!(s && s.rec); if (s) SAT.pic.on = true; SAT.showPic(SAT.sel);
     for (const o of SAT.list) o.lab.material.opacity = !s || o === s ? 1 : .55;
     if (s && s.rec) { for (const rb of [ribNext, ribPast]) rb.material.uniforms.uC.value.set(s.c.color); fillRibbon(ribNext, s.next); fillRibbon(ribPast, s.past); }
   };
@@ -2013,6 +2071,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
       g.fillStyle = '#8fa6c0'; g.font = '500 26px system-ui,sans-serif'; g.textAlign = 'right'; say('✕  pinch the card to close', 990, 40); g.textAlign = 'left';
       g.fillStyle = '#e6eef8'; g.font = '30px system-ui,sans-serif'; let y = 104 + 40 * wr(s.c.info, 104, 40, 6);
       if (s.c.role) { g.fillStyle = '#ffd27a'; g.font = '600 28px system-ui,sans-serif'; y += 14 + 36 * wr('In this globe: ' + s.c.role, y + 14, 36, 2); }
+      if (s.c.img) { g.fillStyle = '#9fe0ff'; g.font = '26px system-ui,sans-serif'; y += 12 + 34 * wr('On the globe: ' + s.c.img.desc, y + 12, 34, 2); }
       g.fillStyle = '#8fa6c0'; g.font = '24px system-ui,sans-serif'; y += 18 + 32 * wr(liveTxt(s) + '  ·  ' + orbitTxt(s), Math.min(y + 18, 520), 32, 2);
       return Math.min(597, y + 26);
     };
@@ -2024,7 +2083,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
   SAT.showCard = s => {
     SAT.card.s = s; SAT.card.t = 0;
     card.querySelector('h2').textContent = s.c.name; card.style.setProperty('--sc', s.c.color);
-    $('sci').textContent = s.c.info; $('scr').textContent = s.c.role ? 'In this globe: ' + s.c.role : ''; $('scr').hidden = !s.c.role;
+    $('sci').textContent = s.c.info; $('scr').textContent = s.c.role ? 'In this globe: ' + s.c.role : ''; $('scr').hidden = !s.c.role; fillPicLine(s);
     $('sco').textContent = orbitTxt(s); cardLive();
     if (XR.session) {                         // beside you, a little left of straight ahead, facing you
       const c = r.xr.getCamera(), hp = c.getWorldPosition(V()), f = c.getWorldDirection(V()); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
@@ -2040,6 +2099,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
   SAT.ride = s => {
     if (!s) return; if (SAT.riding === s) { SAT.showCard(s); return; } if (SAT.riding) SAT.leave();
     if (ANIM && AN.playing) AN.toggle();        // the animation timeline runs at hours per second, far too fast to ride along
+    satPos(s, SAT.now(), s.p);                  // (its position now, even if it hasn't been drawn yet)
     const xr = !!XR.session; SAT.riding = s; SAT.yaw = new THREE.Quaternion(); SAT.anchor = V(); SAT.select(s);
     if (xr) {                                   // the satellite goes 2.2 m in front of you, a little below eye level, flying the way you face
       const c = r.xr.getCamera(), hp = c.getWorldPosition(V()), f = c.getWorldDirection(V()); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0, 0, -1); f.normalize();
@@ -2047,9 +2107,13 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
       SAT.save = { xr: true, near: cam.near, far: cam.far }; cam.near = .12; cam.far = Math.max(cam.far, R * XR_S * 1.3, (s.p.length() + 2) * XR_S);
       panel.position.copy(hp).addScaledVector(f, .5).addScaledVector(V().crossVectors(f, V(0, 1, 0)), .42); panel.position.y -= .42; panel.lookAt(hp);
     } else {
-      SAT.save = { pos: cam.position.clone(), min: ctl.minDistance, max: ctl.maxDistance, near: cam.near };
-      ctl.minDistance = RIDE * 1.5; ctl.maxDistance = 1.2; cam.near = RIDE * .2; cam.updateProjectionMatrix();
-      cam.position.set(RIDE * 1.2, RIDE * 1.5, RIDE * 4.2); ctl.update();
+      SAT.save = { pos: cam.position.clone(), min: ctl.minDistance, max: ctl.maxDistance, near: cam.near, pol: ctl.maxPolarAngle };
+      // geostationary: the Earth is 36,000 km below and only 17 degrees across, so look down past the satellite at it, and keep
+      // the camera above the satellite while you turn around it (the Earth stays in view); scroll out to see all of it
+      const high = s.p.length() > 2;
+      ctl.minDistance = RIDE * 1.5; ctl.maxDistance = high ? 4 : 1.2; cam.near = RIDE * .2; cam.updateProjectionMatrix();
+      if (high) { ctl.maxPolarAngle = .2; cam.position.set(RIDE * .45, RIDE * 5.4, RIDE * .8); } else cam.position.set(RIDE * 1.2, RIDE * 1.5, RIDE * 4.2);
+      ctl.update();
     }
     // seen from orbit, cloud tops and mountains drawn 20x too tall would reach the satellite: show heights true to scale while riding
     const ex = $('oExag'); SAT.save.exag = ex.value; if (+ex.value !== +ex.min) { ex.value = ex.min; ex.dispatchEvent(new Event('input')); }
@@ -2060,7 +2124,7 @@ if (CFG.sats && CFG.sats.length && window.satellite) {
     const ex = $('oExag'); if (ex.value !== sv.exag) { ex.value = sv.exag; ex.dispatchEvent(new Event('input')); }
     if (sv.xr) { cam.near = sv.near; cam.far = sv.far; holder.scale.setScalar(XR.scale); XR.placed = false; }
     else { holder.position.set(0, 0, 0); holder.quaternion.identity(); holder.scale.setScalar(1);
-      ctl.minDistance = sv.min; ctl.maxDistance = sv.max; cam.near = sv.near; cam.updateProjectionMatrix(); cam.position.copy(sv.pos); ctl.update(); }
+      ctl.minDistance = sv.min; ctl.maxDistance = sv.max; ctl.maxPolarAngle = sv.pol; cam.near = sv.near; cam.updateProjectionMatrix(); cam.position.copy(sv.pos); ctl.update(); }
     if (panel.visible) drawPanel();
   };
   // a quick pinch or trigger pull in VR: once on a satellite selects it, twice within 0.8 s rides it (once more on the one you
@@ -2117,12 +2181,13 @@ r.setAnimationLoop((t, frame) => {
 </script>
 <img id="earth" hidden alt="" src="__TEX__"><img id="calpha" hidden alt="" src="__ALPHA__"><img id="cheight" hidden alt="" src="__HEIGHT__"><img id="csoft" hidden alt="" src="__SOFT__"><img id="clight" hidden alt="" src="__LIGHT__"><img id="dmap" hidden alt="" src="__DAYMAP__"><img id="nmap" hidden alt="" src="__NIGHTMAP__">
 __FRAMES__
+__SATIMGS__
 </body></html>"""
 page = (page.replace("__TITLE__", html.escape(title)).replace("__SUB__", html.escape(sub))
             .replace("__CFG__", safe(json.dumps(cfg, ensure_ascii=False)))
             .replace("__SKY__", safe(sky)).replace("__SATJS__", (vendor / "satellite.min.js").read_text(encoding="utf-8") if sats else "")
             .replace("__DEMCREDIT__", html.escape(dem_credit)).replace("__DEM__", dem_b64)
-            .replace("__FRAMES__", frame_imgs)
+            .replace("__FRAMES__", frame_imgs).replace("__SATIMGS__", sat_imgs)
             .replace("__THREE__", "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js" if cdn == "1" else js(vendor / "three.module.min.js"))
             .replace("__ORBIT__", "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js" if cdn == "1" else js(vendor / "OrbitControls.js"))
             .replace("__TEX__", "data:image/jpeg;base64," + base64.b64encode(raw).decode())

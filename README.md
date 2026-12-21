@@ -5,19 +5,34 @@ weather-satellite data: a cloud layer with true 3D cloud tops and shadows, day/n
 real sun position, a star map placed for that instant, and a pin on the city you choose. The result is a
 **single self-contained HTML file**. Open it from disk or email it, with no server and no internet needed to view it.
 
-[![The globe for İzmir, 24 July 2024, 12:00 local time](docs/izmir_globe.jpg)](https://oyetkin.github.io/GlobeVisualizer/docs/izmir.html)
+[![Hampton, Virginia, 21 August 2025, 10:00 local time, with Hurricane Erin offshore](docs/hampton_globe.jpg)](https://oyetkin.github.io/GlobeVisualizer/docs/hampton.html)
 
-**[▶ Open the interactive globe](https://oyetkin.github.io/GlobeVisualizer/docs/izmir.html)**: spin it, zoom in on the
-3D clouds, hover the stars, switch on **Satellites** to see the weather satellites that took the pictures (double-click one to fly
-with it), or play **the next 48 hours** as the Earth turns. It's the file the example below produces, at 4096 px (about 13 MB
-with the terrain data, so give it a few seconds to load). [`docs/izmir.html`](docs/izmir.html) is the same file; download it to open it offline.
-Opened in Meta Quest Browser or in Safari on Apple Vision Pro, the same page has an **Enter VR** button
-(see [In VR](#in-vr-proof-of-concept)).
+**[▶ Open the interactive globe: Hampton, Virginia, 21 August 2025, 10:00 AM EDT](https://oyetkin.github.io/GlobeVisualizer/docs/hampton.html)**, the
+morning Hurricane Erin passed about 300 miles off the Virginia coast, under a tropical-storm warning. Spin it, zoom in on the
+3D clouds, hover the stars. It opens playing **the next 48 hours** at 48× real time as the Earth turns (pause, scrub or change
+speed in the bar). Switch on **Satellites** to see the satellites that took the pictures: click one to see **its own picture of
+that day on the globe** (Landsat and Sentinel-2 scenes, Terra MODIS, Suomi NPP VIIRS, the GOES and Himawari full disks), and
+double-click it to fly with it. About 23 MB, everything embedded, so give it a few seconds to load;
+[`docs/hampton.html`](docs/hampton.html) is the same file to open offline. Opened in Meta Quest Browser or in Safari on Apple
+Vision Pro, the same page has an **Enter VR** button (see [In VR](#in-vr-proof-of-concept)).
 
-**[▶ Alternate stylized page](https://oyetkin.github.io/GlobeVisualizer/docs/izmir_stylized.html)**: a lightweight version of the
-same globe, made with `--stylized`. The Earth is a plain textured sphere and the clouds are two smooth see-through spheres
-above it: high cloud (tops above about 6.5 km: cirrus and storm tops) and low and middle cloud, split by the measured cloud-top
-height. No cloud relief, no terrain, no cloud depth; it is meant to hold full frame rate in a Quest 2 headset.
+**[▶ Stylized page](https://oyetkin.github.io/GlobeVisualizer/docs/hampton_stylized.html)**: a lighter version of the same globe,
+made with `--stylized`. The Earth is a plain textured sphere and the clouds are two smooth see-through spheres above it: high
+cloud (tops above about 6.5 km: cirrus and storm tops) and low and middle cloud, split by the measured cloud-top height. No cloud
+relief, no terrain, no cloud depth; it is meant to hold full frame rate in a Quest 2 headset.
+
+The İzmir example below is published too: **[İzmir, 24 July 2024](https://oyetkin.github.io/GlobeVisualizer/docs/izmir.html)**
+([stylized](https://oyetkin.github.io/GlobeVisualizer/docs/izmir_stylized.html)).
+
+The Hampton pages were made with:
+
+```bash
+./package_globe_v2.sh --build --hampton "2025-08-21 10:00"          # the globe (Hampton is a built-in city)
+./satellites.py --time 2025-08-21T14:00Z -o docs/hampton_orbits.json
+./sat_images.py globe_20250821T1400Z/texture_20250821T1400Z.jpg --tle docs/hampton_orbits.json   # the satellites' pictures
+./package_globe_v2.sh -c Hampton -w 4096 --tle docs/hampton_orbits.json -o docs/hampton.html \
+    globe_20250821T1400Z/texture_20250821T1400Z.jpg               # (and --stylized for the other page)
+```
 
 ## Example: İzmir, Turkey, 24 July 2024
 
@@ -86,12 +101,32 @@ south of the equator each day; GOES and Himawari stay almost on one point.
 **Select a satellite:** click it (tap on a touch screen; in VR point at it and pinch or pull the trigger once). Its path is
 drawn thick. Click empty space or press Esc to clear.
 
+**Its picture:** a selected satellite's own picture of that moment or day is drawn on the globe (and named in a note at the top),
+where one is public. The globe's cloud layer steps aside while it is shown, since the picture has the clouds as that satellite
+saw them; selecting nothing brings it back. `sat_images.py` makes the pictures and `package_globe_v2.sh` embeds them:
+
+| Satellite | Its picture on the globe | Source |
+|---|---|---|
+| Landsat 8, Landsat 9 | That UTC day's OLI scenes, cut to the satellite's own 185 km swath along its SGP4 ground track (so 8 and 9 are told apart) | NASA HLS L30 via NASA GIBS |
+| Sentinel-2A, 2B, 2C | That day's MSI scenes, cut to each satellite's 290 km swath | NASA HLS S30 via NASA GIBS |
+| Terra | MODIS true colour, all its daytime passes that day | NASA GIBS |
+| Suomi NPP | VIIRS true colour, all its daytime passes that day | NASA GIBS |
+| GOES-East, GOES-West | The full disk at that very moment: true colour where the sun is up (red, blue and a synthetic green), 10.3 µm infrared at night | The ABI MCMIPF file the build downloaded (NOAA, AWS) |
+| Himawari | The full disk at that moment, 10.4 µm infrared | NOAA's AHI band-13 tiles (ISatSS) on AWS |
+| Meteosat 0° and Indian Ocean | Their 10.8 µm infrared at that moment as NOAA's GMGSI mosaic carries it (8 km), where each is the nearest geostationary satellite | NOAA GMGSI; full-resolution Meteosat data need an EUMETSAT account |
+| ISS | None: no public imager for this | |
+
+The pictures are WebP, about 8 MB together at the default sizes (whole-day and full-disk pictures 4096 px wide, Landsat and
+Sentinel-2 strips 8192 px). `--no-sat-images` leaves them out.
+
 **Go to a satellite:** double-click it (double-tap; in VR pinch twice). The globe is turned and moved so you sit just behind the
 satellite, level, flying forward; drag to look around it. A **card** says what it is: launch date, instruments and resolution,
 what it gives this globe, its height and position now, and where its orbit came from. Close the card with its × or Esc; in VR,
 pinch the card (or point at it and pull the trigger). Click the satellite again (VR: pinch it once, or the panel's **Info card**
 button) to bring the card back. While you are there, heights are shown true to scale (Height × 1) and an animation is paused;
-the 48-hour playback (below) keeps going, so you can fly along. **Leave** with the button, Esc, the VR panel's Leave button, or
+the 48-hour playback (below) keeps going, so you can fly along. Riding a geostationary satellite, the view looks down past it
+at the Earth 36,000 km below and stays tilted that way as you turn around the satellite, so the Earth never leaves the view;
+scroll out to see the whole disk. **Leave** with the button, Esc, the VR panel's Leave button, or
 two pinches in empty space.
 
 Positions come from orbital elements (TLEs) run through the standard SGP4 model
@@ -115,7 +150,9 @@ the picture.
 ## The next 48 hours
 
 Still pages with cloud layers have a **Next 48 h** bar (top left; at the bottom on phones): play, a time slider over the 48 hours
-after the picture, and a speed of **1×, 2×, 4×, 8×, 16×, 32× or 48× real time** (48×: a day in half an hour). Seen from
+after the picture, and a speed of **1×, 2×, 4×, 8×, 16×, 32× or 48× real time** (48×: a day in half an hour). The page starts
+playing at 48× (add `?play=0` to the address to start paused); in VR it runs at 1×, real time, and goes back to the page's speed
+when you leave VR. Seen from
 space, the stars hold still and the Earth turns under them; the sun moves, so day, night, twilight and the city lights follow
 it; the satellites fly their orbits, their paths redrawn as they go. The caption shows the moment shown, in the city's time.
 The clouds stay as photographed: there are no pictures of the clouds after the picture's moment (for clouds that move, see
@@ -267,6 +304,7 @@ December 2022, then Himawari-9.
 | `--no-satellites` | Leave the satellites out (no lookup of orbital elements) |
 | `--tle FILE` | Take orbital elements from this file first (two- or three-line element sets, or a `cache/tle/*.json` / `docs/izmir_orbits.json`) |
 | `--no-time` | Leave out the next-48-hours playback and its day/night maps |
+| `--no-sat-images` | Leave out the satellites' own pictures (see [Satellites](#satellites)) |
 | `--stylized` | Lightweight stylized page: plain textured Earth, clouds as two smooth see-through spheres (high; low and middle) split by cloud-top height. Leaves out the terrain and soft-cloud data (about 2.6 MB smaller). Layers menu and VR panel get High clouds / Low clouds switches in place of 3D tops, Soft, Depth and Terrain. Works with `--animate` |
 | `--terrain-on`, `--dem FILE` | Start with terrain shown; use another elevation netCDF |
 | `--cdn` | Load three.js from jsDelivr instead of embedding it |
@@ -295,6 +333,8 @@ build at 8192 px (about 1.5 GB at `--width 4096`).
 
 ## Other tools in this repository
 
+- `sat_images.py`: makes the satellites' own pictures for a build (see [Satellites](#satellites)); needs `sgp4` and
+  `opencv-python-headless` (`python3 -m pip install sgp4 opencv-python-headless`).
 - `animate_globe.sh`: builds a series of times and packages them as one animated globe (see [Animation](#animation-the-last-few-hours)).
 - `start_vr.sh`: serves `docs/` to a headset over Wi-Fi (https) or USB (see [VR_SETUP.md](VR_SETUP.md)).
 - `package_globe.sh`: version 1 packager. Single texture, no star map.
@@ -305,7 +345,7 @@ build at 8192 px (about 1.5 GB at `--width 4096`).
 ## Credits and licences
 
 Code: MIT licence (see `LICENSE`). Satellite and model data: NOAA/NESDIS and NOAA/NCEP (US government
-works). Orbital elements: IAU CPS SatChecker, CelesTrak, Space-Track (18th Space Defense Squadron), as available. Base maps: NASA Blue Marble and Black Marble via NASA GIBS. Star data:
+works). Orbital elements: IAU CPS SatChecker, CelesTrak, Space-Track (18th Space Defense Squadron), as available. Satellite pictures: NASA GIBS (HLS from NASA LP DAAC; MODIS and VIIRS corrected reflectance), NOAA GOES ABI, Himawari AHI (JMA, via NOAA) and GMGSI. Base maps: NASA Blue Marble and Black Marble via NASA GIBS. Star data:
 [d3-celestial](https://github.com/ofrohn/d3-celestial) © Olaf Frohn, BSD-3 (`vendor/LICENSE-d3-celestial.txt`).
 3D rendering: [three.js](https://threejs.org), MIT (`vendor/LICENSE-three.js.txt`). City lookups not in
 the built-in table: © OpenStreetMap contributors (Nominatim).
@@ -338,3 +378,19 @@ workspace, which can reach SatChecker, NOAA's AWS buckets and NASA GIBS but not 
 - **Tested** headless (Chrome, SwiftShader) at 1280×800 and as a 390×844 phone: selection by click and tap, double-click /
   double-tap ride, card open/close, 12 h and 30 h jumps, 48× playback, the VR card and panel drawn to canvas (a real headset
   test is still to do). All work was committed straight to `main`; no other branches exist.
+
+### Second round, same day (21 Dec 2026, evening)
+
+- **Hampton pages:** `docs/hampton.html` and `docs/hampton_stylized.html`, 21 Aug 2025 14:00 UTC (10:00 AM EDT), when Hurricane
+  Erin was about 300 miles off the Virginia coast (its closest approach to the coast was overnight, near 09 UTC; 14 UTC keeps it
+  near while in daylight). `docs/index.html` now opens the Hampton page; the İzmir pages were rebuilt with the same code.
+  Orbital elements: `docs/hampton_orbits.json` (SatChecker, all within 1.3 days); log in `docs/hampton_orbits.txt`.
+- **`sat_images.py`** (new): each satellite's own picture, as WebP next to the build (`satimg_<stamp>_<id>.webp` and an index
+  `satimg_<stamp>.json`); see the table in [Satellites](#satellites). It imports `build_globe.py` for downloads, the GOES fixed
+  grid and the GMGSI reader, and adds a sweep-y fixed grid for Himawari. GIBS's own GOES and Himawari layers only go back a
+  few months, so the GEO pictures are made from NOAA's files instead.
+- **Page:** selecting a satellite with a picture draws it on a sphere just above the ground (`picMesh`, black = nothing) and
+  hides the cloud layer until the selection goes; the card has a Show/Hide picture button and, in VR, an "On the globe" line.
+  Riding a geostationary satellite now looks down past it at the Earth, with `ctl.maxPolarAngle` 0.2 so the Earth stays in view
+  while you turn, and `maxDistance` 4; `SAT.ride` computes the satellite's position first (it used to rely on the last frame).
+  The 48-hour playback starts playing at 48× (`?play=0`: paused); VR switches it to 1× and back.
