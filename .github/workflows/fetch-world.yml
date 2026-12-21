@@ -1,0 +1,77 @@
+# Fetch world data: downloads the satellite pictures, cloud data and orbital elements for one globe and
+# publishes them as one file on this repository's "worlds" release (see world_fetch.sh, world_get.sh).
+#
+# It starts ONLY when a person presses "Run workflow" (Actions > Fetch world data). Nothing a commit or a
+# pull request does can start it. The hosts it reads are the public data sources named in build_globe.py,
+# satellites.py and sat_images.py (NOAA open data on AWS, NASA GIBS, CelesTrak, IAU SatChecker, Internet
+# Archive, OpenStreetMap for unlisted cities).
+name: Fetch world data
+on:
+  workflow_dispatch:
+    inputs:
+      city:
+        description: "City (built-in list in cities.py, or any place OpenStreetMap knows)"
+        required: true
+        default: "Hampton"
+      when:
+        description: 'Moment of the picture, LOCAL time in the city: "YYYY-MM-DD HH:MM". Or: latest'
+        required: true
+        default: "latest"
+      hours:
+        description: "Animation: hours before that moment to include (0 = one still picture)"
+        required: true
+        default: "0"
+      step:
+        description: "Animation: minutes between satellite times"
+        required: true
+        default: "60"
+      width:
+        description: "Texture width (auto = 8192 for a still, 2048 for an animation)"
+        type: choice
+        options: ["auto", "8192", "4096", "2048"]
+        default: "auto"
+      raw:
+        description: "Also keep the raw downloads (large; only needed to re-run the build code offline)"
+        type: boolean
+        default: false
+permissions:
+  contents: write            # to add files to the "worlds" release; nothing else
+concurrency: fetch-world     # one at a time (they share worlds_index.tsv)
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install the kit's Python packages
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libeccodes-dev || true
+          python -m pip install -q -r requirements.txt
+      - name: Fetch, pack and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_CITY: ${{ inputs.city }}
+          IN_WHEN: ${{ inputs.when }}
+          IN_HOURS: ${{ inputs.hours }}
+          IN_STEP: ${{ inputs.step }}
+          IN_WIDTH: ${{ inputs.width }}
+          IN_RAW: ${{ inputs.raw }}
+          SPACETRACK_USER: ${{ secrets.SPACETRACK_USER }}     # optional; unset = Space-Track is skipped
+          SPACETRACK_PASS: ${{ secrets.SPACETRACK_PASS }}
+        run: |
+          args=(--city "$IN_CITY" --hours "$IN_HOURS" --step "$IN_STEP" --publish)
+          case "$IN_WHEN" in latest|Latest|"") args+=(--latest);; *) args+=(--local "$IN_WHEN");; esac
+          [[ "$IN_WIDTH" == auto ]] || args+=(--width "$IN_WIDTH")
+          [[ "$IN_RAW" != true ]] || args+=(--raw)
+          ./world_fetch.sh "${args[@]}"
+      - name: Keep the logs when it fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fetch-world-logs
+          path: worlds_out/failed_*/
+          if-no-files-found: ignore
