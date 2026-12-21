@@ -14,11 +14,11 @@ on:
       city:
         description: "City (built-in list in cities.py, or any place OpenStreetMap knows)"
         required: true
-        default: "Hampton"
+        default: "Izmir"
       when:
         description: 'Moment of the picture, LOCAL time in the city: "YYYY-MM-DD HH:MM". Or: latest'
         required: true
-        default: "2025-08-21 10:00"
+        default: "2024-07-24 12:00"
       hours:
         description: "Animation: hours before that moment to include (0 = one still picture)"
         required: true
@@ -35,7 +35,7 @@ on:
       name:
         description: "Name of the pack (empty = <city>_<time>_w<width>)"
         required: false
-        default: "hampton_first_run"
+        default: "izmir_20240724"
       raw:
         description: "Also keep the raw downloads (large; only needed to re-run the build code offline)"
         type: boolean
