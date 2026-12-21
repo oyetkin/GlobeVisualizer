@@ -7,12 +7,9 @@ Writes satimg_<stamp>_<catalog number>.webp (equirectangular, lon -180..180, lat
 satimg_<stamp>.json (what each picture is) next to the texture. package_globe_v2.sh embeds them when it finds them.
 
 Each picture is public and needs no account:
-  * Landsat 8 / 9           every Collection 2 Level-2 scene that satellite took that UTC day, whatever the cloud cover:
-                            Microsoft Planetary Computer's STAC catalogue and its rendered previews (no account)
-  * Sentinel-2A / 2B / 2C   every L2A tile that satellite took that day, whatever the cloud cover: Element 84's Earth
-                            Search catalogue and the previews in the public sentinel-cogs bucket on AWS
-                            (Fallback for both: NASA HLS via GIBS, cut to each satellite's swath along its SGP4 track;
-                            HLS covers land only and misses scenes, so it is used only if the catalogues can't be reached)
+  * Landsat 8 / 9           NASA HLS L30 (Harmonized Landsat Sentinel-2) for that UTC day, via NASA GIBS, cut to the
+                            satellite's own swath (185 km) along its SGP4 ground track, so 8 and 9 are told apart
+  * Sentinel-2A / 2B / 2C   NASA HLS S30 for that day, cut to the satellite's 290 km swath the same way
   * Terra                   MODIS true colour for that day (NASA GIBS); all of Terra's daytime passes
   * Suomi NPP               VIIRS true colour for that day (NASA GIBS)
   * GOES-East / GOES-West   the full-disk ABI image of that very moment (the MCMIPF file the build downloaded): true
@@ -64,105 +61,6 @@ def gibs(layer, day, W, cache, png=False):
         out.save(bg.tmp_name(path) + ".png"); os.replace(bg.tmp_name(path) + ".png", path)
         print(f"   GIBS {layer} {day} -> {os.path.basename(path)}")
         return np.asarray(out)
-
-
-PC_STAC = "https://planetarycomputer.microsoft.com/api/stac/v1/search"
-E84_STAC = "https://earth-search.aws.element84.com/v1/search"
-
-
-def stac_search(url, body):
-    """All items of a STAC search (follows 'next' links)."""
-    import urllib.request
-    if "datetime" in body and "/" in body["datetime"] and not body.get("_window"):
-        # a day at a time is too much for one paged search (paging stops early): ask three hours at a time
-        a0 = dt.datetime.fromisoformat(body["datetime"].split("/")[0].replace("Z", "+00:00")); out = {}
-        for k in range(8):
-            w0, w1 = a0 + dt.timedelta(hours=3 * k), a0 + dt.timedelta(hours=3 * k + 3, seconds=-1)
-            for it in stac_search(url, dict(body, datetime=f"{w0:%Y-%m-%dT%H:%M:%SZ}/{w1:%Y-%m-%dT%H:%M:%SZ}", _window=1)): out[it["id"]] = it
-        return list(out.values())
-    body = {k: v for k, v in body.items() if k != "_window"}
-    items, u, b = [], url, dict(body)
-    for _ in range(400):
-        r = urllib.request.Request(u, data=json.dumps(b).encode(), headers={"Content-Type": "application/json", "User-Agent": "GlobeVisualizer"})
-        for k in range(4):                               # catalogues answer 502 now and then under load: wait and ask again
-            try: j = json.load(urllib.request.urlopen(r, timeout=120)); break
-            except Exception:
-                if k == 3: raise
-                import time; time.sleep(5 * (k + 1))
-        items += j.get("features", [])
-        nxt = [l for l in j.get("links", []) if l.get("rel") == "next"]
-        if not nxt or not j.get("features"): break
-        u = nxt[0]["href"]; b = nxt[0].get("body", b)
-    return items
-
-
-def scene_mosaic(items, W, cache, preview_url, extent, tag):
-    """Paste each scene's preview into a W x W/2 equirectangular picture (later scenes over earlier ones where they overlap).
-    preview_url(item) -> URL of a north-up preview covering the scene's projected extent; extent(item) -> (epsg, x0, y0, x1, y1)."""
-    from concurrent.futures import ThreadPoolExecutor
-    from pyproj import Transformer
-    H = W // 2; out = np.zeros((H, W, 3), np.uint8); d = os.path.join(cache, "scenes", tag); os.makedirs(d, exist_ok=True)
-    def get(it):
-        p = os.path.join(d, re.sub(r"[^\w.-]", "_", it["id"]) + ".jpg")
-        if not os.path.exists(p):
-            for k in range(3):
-                try: data = bg.http_get(preview_url(it)); break
-                except Exception:
-                    if k == 2: return None
-            with open(p + ".part", "wb") as f: f.write(data)
-            os.replace(p + ".part", p)
-        return p
-    with ThreadPoolExecutor(12) as ex: paths = list(ex.map(get, items))
-    tr = {}
-    for it, p in sorted(zip(items, paths), key=lambda z: z[0]["properties"].get("datetime", "")):
-        if not p: continue
-        try: im = np.asarray(Image.open(p).convert("RGB"))
-        except Exception: continue
-        epsg, x0, y0, x1, y1 = extent(it); h, w = im.shape[:2]
-        t = tr.get(epsg) or tr.setdefault(epsg, Transformer.from_crs(4326, epsg, always_xy=True))
-        w_, s_, e_, n_ = it["bbox"]
-        for lo, hi in ([(w_, e_)] if w_ <= e_ else [(w_, 180), (-180, e_)]):
-            c0, c1 = max(0, int((lo + 180) / 360 * W)), min(W, int(math.ceil((hi + 180) / 360 * W)))
-            r0, r1 = max(0, int((90 - n_) / 180 * H)), min(H, int(math.ceil((90 - s_) / 180 * H)))
-            if c1 <= c0 or r1 <= r0: continue
-            lon = -180 + (np.arange(c0, c1) + .5) * 360 / W; lat = 90 - (np.arange(r0, r1) + .5) * 180 / H
-            LO, LA = np.meshgrid(lon, lat); X, Y = t.transform(LO, LA)
-            col = ((X - x0) / (x1 - x0) * w).astype(int); row = ((y0 - Y) / (y0 - y1) * h).astype(int)
-            ok = (col >= 0) & (col < w) & (row >= 0) & (row < h)
-            px = np.zeros(LO.shape + (3,), np.uint8); px[ok] = im[row[ok], col[ok]]
-            ok &= px.max(axis=2) > 8                     # the preview's black fill around the scene: not data
-            blk = out[r0:r1, c0:c1]; blk[ok] = px[ok]
-    import cv2                                           # close the hairline seams between neighbouring scenes
-    have = (out.max(axis=2) > 8).astype(np.uint8)
-    seam = (cv2.morphologyEx(have, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0) & (have == 0)
-    if seam.any(): out[seam] = cv2.dilate(out, np.ones((3, 3), np.uint8))[seam]
-    return out, sum(1 for p in paths if p)
-
-
-def landsat_mosaic(platform, day, W, cache):
-    items = stac_search(PC_STAC, {"collections": ["landsat-c2-l2"], "datetime": f"{day}T00:00:00Z/{day}T23:59:59Z", "limit": 1000,
-                                  "query": {"platform": {"eq": platform}}})
-    def url(it): return it["assets"]["rendered_preview"]["href"].replace("/preview.png?", "/preview.jpg?") + "&max_size=384"
-    def ext(it):
-        pr = it["properties"]; (a, _, x0, _, e, y0), (rows, cols) = pr["proj:transform"][:6], pr["proj:shape"]
-        return pr["proj:epsg"], x0, y0, x0 + a * cols, y0 + e * rows
-    return scene_mosaic(items, W, cache, url, ext, f"{platform}_{day}") + (len(items),)
-
-
-def s2_mosaic(platform, day, W, cache):
-    items = stac_search(E84_STAC, {"collections": ["sentinel-2-l2a"], "datetime": f"{day}T00:00:00Z/{day}T23:59:59Z", "limit": 200,
-                                   "query": {"platform": {"eq": platform}}})
-    best = {}                                            # one per tile: the latest processing (…_0_L2A, …_1_L2A)
-    for it in items:
-        k = re.sub(r"_\d+_L2A$", "", it["id"])
-        if k not in best or it["id"] > best[k]["id"]: best[k] = it
-    items = list(best.values())
-    def url(it): return it["assets"]["thumbnail"]["href"]
-    def ext(it):
-        a = it["assets"]["visual"]; (px, _, x0, _, e, y0), (rows, cols) = a["proj:transform"][:6], a["proj:shape"]
-        pr = it["properties"]; epsg = pr.get("proj:epsg") or int(str(pr.get("proj:code", "")).split(":")[-1])
-        return epsg, x0, y0, x0 + px * cols, y0 + e * rows
-    return scene_mosaic(items, W, cache, url, ext, f"{platform}_{day}") + (len(items),)
 
 
 def swath_mask(l1, l2, day, W, half_km):
@@ -304,21 +202,9 @@ def main():
         index[str(i)] = {"file": p.name, "desc": desc, "source": src, "width": W}
         print(f"   {sats[i]['name'] if i in sats else i}: {desc} -> {p.name} ({p.stat().st_size / 1e6:.1f} MB)")
     print(f"Satellite pictures for {t:%Y-%m-%d %H:%M} UTC")
-    for group, layer, half, sensor, mosaic, plat in ((LANDSAT, "HLS_L30_Nadir_BRDF_Adjusted_Reflectance", 100, "OLI", landsat_mosaic, lambda n: n.lower().replace(" ", "-")),
-                                                     (SENTINEL2, "HLS_S30_Nadir_BRDF_Adjusted_Reflectance", 152, "MSI", s2_mosaic, lambda n: n.lower())):
+    for group, layer, half, sensor in ((LANDSAT, "HLS_L30_Nadir_BRDF_Adjusted_Reflectance", 100, "OLI"),
+                                       (SENTINEL2, "HLS_S30_Nadir_BRDF_Adjusted_Reflectance", 152, "MSI")):
         ids = [i for i in group if i in sats]
-        if not ids: continue
-        done = set()
-        for i in ids:                                    # every scene of the day, any cloud cover, from the public catalogues
-            try:
-                img, got, n = mosaic(plat(group[i]), day, a.strip_width, a.cache)
-                if got == 0: print(f"   {group[i]}: no scenes in the catalogue for {day}"); continue
-                src = ("Landsat Collection 2 Level-2, Microsoft Planetary Computer" if group is LANDSAT
-                       else "Sentinel-2 L2A, Element 84 Earth Search (AWS sentinel-cogs)")
-                put(i, img, f"{group[i]}: all {got} {'scenes' if group is LANDSAT else 'tiles'} it took on {ds_} (UTC), any cloud cover", src, a.strip_width)
-                done.add(i)
-            except Exception as e: print(f"   {group[i]}: catalogue skipped ({e})")
-        ids = [i for i in ids if i not in done]
         if not ids: continue
         try:
             base = gibs(layer, day, a.strip_width, a.cache, png=True)
